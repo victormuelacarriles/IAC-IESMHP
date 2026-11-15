@@ -16,3 +16,4 @@ done
 #   (se lanza con "bash" porque el fichero está en git sin bit de ejecución)
 #   Ruta actualizada 2026-10-16: antes /opt/IAC-IESMHP/Mint/ControlSMRD/...
 #--->Apagado diario a las 01:00,03:00,05:00,7:00,21:00,23:00
+
