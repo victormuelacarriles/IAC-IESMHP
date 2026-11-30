@@ -9,7 +9,10 @@ set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.0-20260925"
+VERSIONSCRIPT="1.1-20261130-modoRDP"
+
+# Segundos que se espera la elección de modo antes de seguir con «Instalación».
+ESPERA_MODO=30
 
 # ── BLOQUE DE ARRANQUE (única duplicación inevitable del proyecto) ───────────
 # 0b-Github.sh corre en el Live CD ANTES de clonar el repo, así que todavía no
@@ -44,6 +47,37 @@ exec > >(tee -a "$LOG0B") 2>&1
 log "=== 0b-Github.sh (vs$VERSIONSCRIPT) iniciado: $(date) ==="
 log "REPO=$REPO  GITREPO=$GITREPO  DESTDIR=$DESTDIR"
 log "Kernel: $(uname -r)  CPU: $(nproc) cores  RAM: $(free -h | awk '/^Mem:/{print $2}')"
+
+# ─────────────── Elección de modo ──────
+# «I» (o nada en ESPERA_MODO s) → Instalación: la cadena normal (1-SetupLiveCD.sh).
+# «R» → RDP: el Live queda como cliente ligero (1b-ModoRDP.sh), sin tocar discos.
+# Headless: sin nadie delante vence la espera y se instala igual. Sin terminal
+# (/dev/tty no se puede abrir) no se pregunta: Instalación directamente.
+# Se lee de /dev/tty porque el stdin de este script es /dev/null (bug 2026-09-25);
+# la cuenta atrás va solo a la terminal, la decisión queda en el log.
+MODO="Instalacion"
+if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
+    exec 3<>/dev/tty
+    printf '\n  ┌─────────────────────────────────────────────┐\n' >&3
+    printf   '  │  Elige modo:                                │\n' >&3
+    printf   '  │    [I] Instalación  (por defecto)           │\n' >&3
+    printf   '  │    [R] RDP          (cliente ligero)        │\n' >&3
+    printf   '  └─────────────────────────────────────────────┘\n' >&3
+    for (( seg=ESPERA_MODO; seg>0; seg-- )); do
+        printf '\r  Pulsa I o R — Instalación en %2d s... ' "$seg" >&3
+        TECLA=""
+        read -rsn1 -t 1 TECLA <&3 || true
+        case "$TECLA" in
+            [Ii]) break ;;
+            [Rr]) MODO="RDP"; break ;;
+        esac
+    done
+    printf '\n\n' >&3
+    exec 3>&-
+    log "Modo elegido: ${MODO}$([[ $seg -eq 0 ]] && echo ' (por defecto, sin respuesta)')"
+else
+    log "Sin terminal para preguntar: modo ${MODO}."
+fi
 
 # ─────────────── Red: esperar DHCP ─────
 log "Comprobando conectividad..."
@@ -154,10 +188,12 @@ if [[ -f "$COMUN" ]]; then
     # shellcheck disable=SC1090
     source "$COMUN"
     SCRIPT_INSTALL="$SCRIPT_LIVECD"
-    log "comun.sh cargado — SCRIPT_INSTALL=$SCRIPT_INSTALL"
+    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${SCRIPT_MODORDP:-$(dirname "$SCRIPT_LIVECD")/1b-ModoRDP.sh}"
+    log "comun.sh cargado — modo $MODO — SCRIPT_INSTALL=$SCRIPT_INSTALL"
 else
     # Fallback si comun.sh no estuviera (repo antiguo): ruta directa.
     SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1-SetupLiveCD.sh"
+    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1b-ModoRDP.sh"
     warn "comun.sh no encontrado en $COMUN — usando ruta directa $SCRIPT_INSTALL"
 fi
 

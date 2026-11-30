@@ -48,6 +48,7 @@ RAIZLOG="/var/log/${REPO}/${DISTRO}"
 
 # ── Scripts de la cadena (rutas absolutas en el equipo instalado) ────────────
 SCRIPT_LIVECD="${RAIZDISTRO}/1-SetupLiveCD.sh"
+SCRIPT_MODORDP="${RAIZDISTRO}/1b-ModoRDP.sh"    # modo RDP (cliente ligero), tecla «R» en 0b-Github.sh
 SCRIPT_CHROOT="${RAIZDISTRO}/2-SetupSOdesdeLiveCD.sh"
 SCRIPT_PRIMERINICIO="${RAIZDISTRO}/3-SetupPrimerInicio.sh"
 SCRIPT_COMPROBACIONES="${RAIZDISTRO}/4-Comprobaciones.sh"

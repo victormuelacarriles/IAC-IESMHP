@@ -99,6 +99,20 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 - Enmascara `/usr/sbin/update-initramfs` → `/bin/true` y desactiva `man-db auto-update` antes de cualquier `apt-get install` para evitar bloqueos en el entorno live.
 - Espera red con 12 reintentos (5 s cada uno) antes de clonar el repo.
 - El repo se clona en `/opt/IAC-IESMHP`.
+- **Elección de modo** (v1.1, 2026-11-30): al empezar pregunta 30 s por `/dev/tty`:
+  `I` o nada → Instalación (`1-SetupLiveCD.sh`); `R` → modo RDP (`1b-ModoRDP.sh`,
+  `SCRIPT_MODORDP` en `comun.sh`). Sin terminal o sin nadie delante → Instalación
+  (compatible headless).
+
+### 1b-ModoRDP.sh — Live CD como cliente ligero RDP
+- No toca discos. Instala/configura Remmina (teclado español global
+  `rdp_keyboard_layout=40A`; conexiones `10.0.32.119-CAMBIAME!` y
+  `10.0.72.119-CAMBIAME!`, ubuntu/ubuntu cifrada con el `secret` del pref,
+  pantalla completa) y lo lanza si hay sesión gráfica.
+- Bloquea al usuario `ubuntu`: contraseña aleatoria (solo en
+  `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin `NOPASSWD` de
+  casper, regla polkit que niega instalar; mantenimiento por `ssh root@IP` con las
+  claves de `Autorizados.txt`. Después purga LibreOffice y navegadores.
 
 ### 1-SetupLiveCD.sh — Particionado e instalación del FS (v23.x-zfs)
 - **Detección de discos**: ignora USB y loop; usa `lsblk -dno NAME,SIZE,TRAN`.
