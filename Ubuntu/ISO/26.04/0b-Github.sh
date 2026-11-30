@@ -9,10 +9,14 @@ set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.1-20261130-modoRDP"
+VERSIONSCRIPT="1.2-20261130-modoRDP"
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
+# Copia de 1b-ModoRDP.sh (con comun.sh y Autorizados.txt) que 0a-CreaISO.sh mete
+# en la ISO. El modo RDP usa la del repo si se pudo clonar; si no, esta.
+RDP_EMBEBIDO="/iac-iesmhp/1b-ModoRDP.sh"
+REPO_OK=1          # 0 = no se pudo clonar/actualizar el repo (solo tolerado en RDP)
 
 # ── BLOQUE DE ARRANQUE (única duplicación inevitable del proyecto) ───────────
 # 0b-Github.sh corre en el Live CD ANTES de clonar el repo, así que todavía no
@@ -89,7 +93,12 @@ for i in $(seq 1 12); do
     warn "Sin red, reintento ${i}/12..."
     sleep 5
 done
-ping -c1 -W2 github.com &>/dev/null || err "No hay conexión a Internet. Abortando."
+if ! ping -c1 -W2 github.com &>/dev/null; then
+    # Modo RDP: no hace falta GitHub; se usa la copia de 1b-ModoRDP.sh de la ISO.
+    [[ "$MODO" == "RDP" ]] || err "No hay conexión a Internet. Abortando."
+    warn "Sin acceso a GitHub: modo RDP con la copia embebida en la ISO (${RDP_EMBEBIDO})."
+    REPO_OK=0
+fi
 
 # ─────────────── Hora correcta (zona + NTP) ─────
 # En el Live CD (sobre todo en VMware con host Windows) el reloj suele aparecer
@@ -158,24 +167,39 @@ log "update-initramfs enmascarado (no-op en entorno live)."
 
 log "Desactivamos actualización de man-db"
 rm -f /var/lib/man-db/auto-update
-log "Actualizando lista de paquetes..."
-# </dev/null: con stdin = terminal y stdout = tee, apt-get puede quedar
-# DETENIDO (estado 'T') al restaurar el tty tras dpkg (bug 2026-09-25).
-DEBIAN_FRONTEND=noninteractive apt-get update -q </dev/null
-log "Asegurando que git está instalado..."
-DEBIAN_FRONTEND=noninteractive apt-get install git -y </dev/null
-log "git instalado: $(git --version 2>/dev/null || echo 'no encontrado')"
+# Ejecuta un paso de preparación del repo. En Instalación un fallo aborta
+# (set -e, como siempre); en RDP solo avisa y se pasa a la copia de la ISO.
+paso_repo() {
+    if [[ "$MODO" == "RDP" ]]; then
+        "$@" || { warn "Falló: $* — se usará la copia de la ISO."; REPO_OK=0; }
+    else
+        "$@"
+    fi
+}
 
+if [[ $REPO_OK -eq 1 ]]; then
+    log "Actualizando lista de paquetes..."
+    # </dev/null: con stdin = terminal y stdout = tee, apt-get puede quedar
+    # DETENIDO (estado 'T') al restaurar el tty tras dpkg (bug 2026-09-25).
+    paso_repo env DEBIAN_FRONTEND=noninteractive apt-get update -q </dev/null
+fi
+if [[ $REPO_OK -eq 1 ]]; then
+    log "Asegurando que git está instalado..."
+    paso_repo env DEBIAN_FRONTEND=noninteractive apt-get install git -y </dev/null
+    log "git instalado: $(git --version 2>/dev/null || echo 'no encontrado')"
+fi
 
 # ─────────────── Clonar repo ───────────
-if [[ -d "${DESTDIR}/.git" ]]; then
-    warn "El repositorio ya existe en ${DESTDIR}. Actualizando..."
-    git -C "${DESTDIR}" pull --ff-only
-    log "Repo actualizado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
-else
-    log "Clonando ${GITREPO} → ${DESTDIR} ..."
-    git clone "${GITREPO}" "${DESTDIR}"
-    log "Repo clonado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
+if [[ $REPO_OK -eq 1 ]]; then
+    if [[ -d "${DESTDIR}/.git" ]]; then
+        warn "El repositorio ya existe en ${DESTDIR}. Actualizando..."
+        paso_repo git -C "${DESTDIR}" pull --ff-only
+        log "Repo actualizado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
+    else
+        log "Clonando ${GITREPO} → ${DESTDIR} ..."
+        paso_repo git clone "${GITREPO}" "${DESTDIR}"
+        log "Repo clonado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
+    fi
 fi
 
 # ─────────────── Cargar variables comunes ──
@@ -195,6 +219,14 @@ else
     SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1-SetupLiveCD.sh"
     [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1b-ModoRDP.sh"
     warn "comun.sh no encontrado en $COMUN — usando ruta directa $SCRIPT_INSTALL"
+fi
+
+# Modo RDP sin repo (sin GitHub o clonado fallido) o con un repo que aún no
+# trae 1b-ModoRDP.sh: se usa la copia que 0a-CreaISO.sh mete en la ISO.
+if [[ "$MODO" == "RDP" ]] && { [[ $REPO_OK -eq 0 ]] || [[ ! -f "$SCRIPT_INSTALL" ]]; }; then
+    [[ -f "$RDP_EMBEBIDO" ]] || err "No hay 1b-ModoRDP.sh ni en el repo ni en la ISO (${RDP_EMBEBIDO})."
+    SCRIPT_INSTALL="$RDP_EMBEBIDO"
+    warn "Modo RDP con la copia de la ISO: $SCRIPT_INSTALL"
 fi
 
 # ─────────────── Verificar script ──────

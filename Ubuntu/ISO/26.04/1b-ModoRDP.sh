@@ -22,6 +22,10 @@
 #           desbloquear).
 #    5. Desinstala LibreOffice y los navegadores (deb y snap).
 #
+#  Ubicación: se usa la copia del repo (/opt/IAC-IESMHP/...) o, si no se pudo
+#  clonar, la que 0a-CreaISO.sh mete en la ISO en /iac-iesmhp/ (junto con
+#  comun.sh y Autorizados.txt). Debe funcionar desde las dos.
+#
 #  Sin preguntas: stdin = /dev/null. Log: /var/log/IAC-IESMHP/Ubuntu/1b-ModoRDP.sh.log
 #  Debe ejecutarse como root (lo llama 0b-Github.sh, que ya corre con sudo).
 # =============================================================================
@@ -244,6 +248,11 @@ systemctl try-reload-or-restart polkit.service 2>/dev/null || true
 log "  regla polkit /etc/polkit-1/rules.d/00-iac-modordp.rules instalada."
 
 # 4d. Acceso de mantenimiento: claves de Autorizados.txt para root por SSH.
+#     Sin repo clonado (copia embebida en la ISO, /iac-iesmhp/) se usa la que
+#     0a-CreaISO.sh dejó junto a este script.
+if [[ ! -s "$FICHERO_AUTORIZADOS" && -s "$_DIR/Autorizados.txt" ]]; then
+    FICHERO_AUTORIZADOS="$_DIR/Autorizados.txt"
+fi
 if [[ -s "$FICHERO_AUTORIZADOS" ]]; then
     install -d -m 700 /root/.ssh
     grep -vE '^[[:space:]]*(#|$)' "$FICHERO_AUTORIZADOS" >> /root/.ssh/authorized_keys

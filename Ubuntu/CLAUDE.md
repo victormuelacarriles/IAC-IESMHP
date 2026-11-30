@@ -103,6 +103,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `I` o nada → Instalación (`1-SetupLiveCD.sh`); `R` → modo RDP (`1b-ModoRDP.sh`,
   `SCRIPT_MODORDP` en `comun.sh`). Sin terminal o sin nadie delante → Instalación
   (compatible headless).
+- En modo RDP la falta de GitHub o un fallo del clonado no abortan: se usa la
+  copia `/iac-iesmhp/1b-ModoRDP.sh` que `0a-CreaISO.sh` (v1.2) mete en la ISO
+  junto a `comun.sh` y `Autorizados.txt`.
 
 ### 1b-ModoRDP.sh — Live CD como cliente ligero RDP
 - No toca discos. Instala/configura Remmina (teclado español global

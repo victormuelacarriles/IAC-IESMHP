@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.1-20261006"       #Versión del script (1.1: actualiza paquetes del squashfs)
+VERSIONSCRIPT="1.2-20261130"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -27,6 +27,11 @@ PERSO_SCRIPT="${2:?ERROR: Debes indicar el script de personalización (0b-Github
 OUTPUT_ISO="${3:-ubuntu-custom-desktop-uefi.iso}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WALLPAPER_PNG="${4:-${SCRIPT_DIR}/imagenesIES/FondoIES-Ubuntu.png}"
+# Modo RDP (cliente ligero): se embebe en la ISO en /iac-iesmhp/ con su comun.sh
+# y las claves SSH, para poder usarlo aunque no se pueda clonar el repo.
+RDP_SCRIPT="${SCRIPT_DIR}/1b-ModoRDP.sh"
+COMUN_SH="${SCRIPT_DIR}/comun.sh"
+AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
 
 WORK_DIR="$(mktemp -d /tmp/iso_build_XXXXXX)"
 ISO_DIR="${WORK_DIR}/iso"
@@ -94,6 +99,10 @@ check_inputs() {
     log "ISO salida   : ${OUTPUT_ISO}"
     log "Wallpaper    : ${WALLPAPER_PNG}"
     [[ -f "$WALLPAPER_PNG" ]] || err "No se encuentra el PNG: ${WALLPAPER_PNG}"
+    log "Modo RDP     : ${RDP_SCRIPT}"
+    [[ -f "$RDP_SCRIPT" ]] || err "No se encuentra el script del modo RDP: ${RDP_SCRIPT}"
+    [[ -f "$COMUN_SH" ]]   || err "No se encuentra comun.sh: ${COMUN_SH}"
+    [[ -f "$AUTORIZADOS_TXT" ]] || warn "No se encuentra ${AUTORIZADOS_TXT} (claves SSH del modo RDP)."
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -315,6 +324,20 @@ customize_squashfs() {
     log "Copiando 0b-Github.sh al sistema Live"
     cp "${PERSO_SCRIPT}" "${SQUASHFS_DIR}/0b-Github.sh"
     chmod +x "${SQUASHFS_DIR}/0b-Github.sh"
+
+    # ── Modo RDP embebido (/iac-iesmhp/) ───────────────────────────────────
+    # 0b-Github.sh (tecla «R») usa 1b-ModoRDP.sh del repo clonado; si no hay
+    # GitHub o el clonado falla, usa esta copia. 1b carga comun.sh de su misma
+    # carpeta y toma de ahí Autorizados.txt (claves SSH de root).
+    log "Copiando 1b-ModoRDP.sh + comun.sh + Autorizados.txt a /iac-iesmhp/ del Live"
+    install -d -m 755 "${SQUASHFS_DIR}/iac-iesmhp"
+    install -m 755 "${RDP_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1b-ModoRDP.sh"
+    install -m 644 "${COMUN_SH}"   "${SQUASHFS_DIR}/iac-iesmhp/comun.sh"
+    if [[ -f "${AUTORIZADOS_TXT}" ]]; then
+        install -m 644 "${AUTORIZADOS_TXT}" "${SQUASHFS_DIR}/iac-iesmhp/Autorizados.txt"
+    else
+        warn "  Sin ${AUTORIZADOS_TXT}: el modo RDP sin GitHub no tendrá claves SSH para root."
+    fi
 
     # ── Desactivar el instalador predeterminado de Ubuntu ──────────────────
     # Ubuntu 22.04 y anteriores: ubiquity / installer lanzados desde /etc/xdg/autostart/
