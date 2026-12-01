@@ -109,9 +109,11 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 
 ### 1b-ModoRDP.sh — Live CD como cliente ligero RDP
 - No toca discos. Instala/configura Remmina (teclado español global
-  `rdp_keyboard_layout=40A`; conexiones `10.0.32.119-CAMBIAME!` y
-  `10.0.72.119-CAMBIAME!`, ubuntu/ubuntu cifrada con el `secret` del pref,
-  pantalla completa) y lo lanza si hay sesión gráfica.
+  `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
+  destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
+  ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa) y lo lanza
+  si hay sesión gráfica.
+- Lo lanza `0b-Github.sh` (1ª pregunta) o `1-SetupLiveCD.sh` (2ª pregunta).
 - Bloquea al usuario `ubuntu`: contraseña aleatoria (solo en
   `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin `NOPASSWD` de
   casper, regla polkit que niega instalar; mantenimiento por `ssh root@IP` con las
@@ -123,6 +125,13 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   todos los bloques que se ramifican según hardware.
   - 2×NVMe → `PERFIL=DISTANCIA` (pequeño=`/` ext4, grande=`rpool` ZFS → `/home`)
   - NVMe+SD → `PERFIL=CEIABD` (NVMe lleva `/` ext4 + `rpool` ZFS; SD lleva `tank` ZFS)
+- **2ª pregunta de modo** (v23.4, 2026-12-01): tras detectar los discos y
+  **antes de borrar nada**, avisa del perfil y de los discos que se van a borrar
+  (o de que no hay configuración válida, guardada en `NO_VALIDO`) y vuelve a
+  preguntar 30 s por `/dev/tty`: `I` o nada → sigue (o se detiene con
+  `sleep 1000` si no hay configuración válida, como antes); `R` → lanza
+  `1b-ModoRDP.sh` (repo, misma carpeta o `/iac-iesmhp/`) sin tocar discos.
+  Descarta teclas pulsadas antes de preguntar. Sin terminal → Instalación.
 - **Esquema de particiones** (ambos con `sgdisk` y tipos GPT correctos):
   - **DISTANCIA (ZFS en /home desde 2026-09-27, v23.3)**: NVMe pequeño con
     `p1` 1 GiB EF00 (EFI) + `p2` 16 GiB 8200 (swap) + `p3` resto 8300
@@ -390,6 +399,9 @@ extraído** de la ISO (`casper/`), no el `.iso`. Parámetros de arranque:
   copia de `/etc/default/grub` + `/etc/grub.d` en `/root/grub-backup-*.tar.gz`,
   **desactiva todas las demás entradas de GRUB** y crea `/etc/grub.d/09_nfs_live`
   como entrada por defecto (timeout 5 s). `--restaurar <copia>` lo deshace.
+- **Receta completa desde SMRD-18** (ISO + cabina + ISO de red + VM + Ventoy):
+  `Pasos ISO + arranque por red + Ventoy (desde SMRD-18).md`. VM de prueba en
+  **Bridged** (con NAT el NAS rechaza el NFS).
 - **`iso arranque por nfs/crea-iso-arranque-nfs.sh`** + `Pasos para generar una
   iso autorrancable.md` (opción B): USB/ISO híbrida pequeña, solo UEFI (shim y
   GRUB firmados de la ISO oficial), con un menú de servidores NFS; en BIOS muestra

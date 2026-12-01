@@ -2,13 +2,15 @@
 # =============================================================================
 #  1b-ModoRDP.sh
 #  Modo "RDP" del Live CD: convierte el Live en un CLIENTE LIGERO (no instala
-#  nada en disco). Lo lanza 0b-Github.sh cuando, al arrancar, se pulsa «R».
+#  nada en disco). Lo lanza 0b-Github.sh cuando, al arrancar, se pulsa «R», o
+#  1-SetupLiveCD.sh si se pulsa «R» en la 2ª pregunta (justo antes de borrar).
 #
 #  Pasos (en este orden):
 #    1. Instala Remmina + plugin RDP si el Live no lo trae.
 #    2. Configura Remmina para el usuario del Live (ubuntu):
 #         - teclado ESPAÑOL (0x040A) en TODAS las conexiones RDP (remmina.pref)
-#         - conexión «10.0.32.119-CAMBIAME!» y «10.0.72.119-CAMBIAME!»,
+#         - UNA conexión «10.0.32.X-CAMBIAME!» con destino 10.0.32.X (la X se
+#           deja LITERAL: el alumno pone el último octeto de su equipo),
 #           usuario ubuntu / contraseña ubuntu, a pantalla completa.
 #    3. Lanza Remmina en la sesión gráfica (si la hay).
 #    4. Bloquea la administración del equipo al usuario del Live:
@@ -31,7 +33,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.0-20261130"
+VERSIONSCRIPT="1.1-20261201"   # 1.1: una sola conexión, 10.0.32.X
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -51,7 +53,9 @@ err()  { echo -e "${RED}[rdp][✗]${NC} $*" >&2; exit 1; }
 log "=== 1b-ModoRDP.sh (vs$VERSIONSCRIPT) iniciado: $(date) ==="
 
 # ── Datos del modo RDP ───────────────────────────────────────────────────────
-RDP_SERVIDORES=("10.0.32.119" "10.0.72.119")   # una conexión por servidor
+# Una sola conexión. La «X» es LITERAL, a propósito: el alumno la cambia por el
+# último octeto de su equipo (en el nombre y en el destino) al editarla.
+RDP_SERVIDOR="10.0.32.X"
 RDP_USUARIO="ubuntu"
 RDP_PASSWORD="ubuntu"
 RDP_TECLADO="40A"            # distribución de teclado RDP: 0x040A = español
@@ -150,9 +154,9 @@ cifra_remmina() {
 PASS_CIFRADA="$(cifra_remmina "$RDP_PASSWORD")"
 [[ -n "$PASS_CIFRADA" ]] || warn "No se pudo cifrar la contraseña: Remmina la pedirá al conectar."
 
-for srv in "${RDP_SERVIDORES[@]}"; do
-    f="${DIR_CONEX}/rdp_${srv//./-}.remmina"
-    cat > "$f" <<EOF
+srv="$RDP_SERVIDOR"
+f="${DIR_CONEX}/rdp_${srv//./-}.remmina"
+cat > "$f" <<EOF
 [remmina]
 name=${srv}-CAMBIAME!
 group=
@@ -173,8 +177,7 @@ ignore-tls-errors=1
 disablepasswordstoring=0
 enable-autostart=0
 EOF
-    log "Conexión creada: ${srv}-CAMBIAME!  (${f})"
-done
+log "Conexión creada: ${srv}-CAMBIAME!  (${f})"
 chown -R "$UID_LIVE:$GID_LIVE" "$DIR_PREF" "$DIR_CONEX"
 chmod 600 "$PREF" "$DIR_CONEX"/*.remmina
 

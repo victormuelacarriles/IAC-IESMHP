@@ -60,6 +60,7 @@ Para ver qué exporta un servidor: `showmount -e 10.0.72.253`.
 
 | Fichero | Qué es |
 |---------|--------|
+| `Pasos ISO + arranque por red + Ventoy (desde SMRD-18).md` | **Receta completa y probada (2026-12-01)**: generar la ISO IESMHP, volcarla a la cabina SMRV con `rsync` protegido, crear `usb-nfs` desde la propia ISO (`xorriso -extract`, sin montar el NFS), generar la ISO de red, probar en VM (**Bridged, no NAT**) y llevarla en USB (Rufus DD o **Ventoy**, este último sin probar). **Empezar por aquí.** |
 | `grub-nfs-live.sh` | **Opción A.** Script que reconfigura GRUB del equipo para arrancar el Live por NFS. Con `--restaurar` lo deshace. |
 | `Pasos para conectar desde Win a Linux el script.txt` | Chuleta para copiar `grub-nfs-live.sh` por SSH (desde PowerShell o desde Linux) a un equipo y ejecutarlo como root. |
 | `Pasos para generar una iso autorrancable.md` | **Opción B.** Pasos para preparar la carpeta `~/usb-nfs` (cargador UEFI firmado + kernel/initrd + `grub.cfg` con el menú de servidores) y generar la ISO. **Versión más reciente** (incluye el enlace a la conversación de Claude y el paso final de `crea-iso-arranque-nfs.sh`). |
@@ -160,7 +161,7 @@ recupera los permisos de ejecución) y lanza `update-grub`. **No** borra
 - `grub.cfg` empieza con `if [ "$grub_platform" != "efi" ]`: en modo BIOS
   muestra un error, espera 30 s y hace `halt`. **El USB solo arranca en UEFI**
   (con Secure Boot, porque se usan shim y GRUB firmados por Canonical).
-- Menú: `timeout=10`, `default=0`, con 4 entradas (IABD-20, NAS IABD, NAS SMRV,
+- Menú: `timeout=10`, `default=0` en el `.md` antiguo (**`default=2` = NAS SMRV** en la receta de 2026-12-01), con 4 entradas (IABD-20, NAS IABD, NAS SMRV,
   NAS Centro). Todas usan el mismo `live/img1` (kernel único).
 - **`.disk/info` es obligatorio**: el `grubx64.efi` firmado de la ISO de Ubuntu
   localiza su volumen buscando ese fichero y luego carga `/boot/grub/grub.cfg`.
@@ -191,6 +192,19 @@ cabecera lo llama `crear-iso.sh`, su nombre anterior.)
 La ISO pesa poco (solo kernel + initrd + cargador): el sistema se lee del NFS.
 
 ---
+
+### Probar en VMware: red en Bridged, NO en NAT (2026-12-01)
+
+Con NAT, VMware cambia el puerto de origen a uno > 1024 y el NAS rechaza el
+montaje NFS (export sin `insecure`): casper acaba en `(initramfs)` con *«Unable
+to find a live file system on the network»*. En **Bridged** funciona. Los equipos
+reales no pasan por NAT.
+
+### `rsync --delete` a la cabina: comprobar SIEMPRE el origen
+
+El 2026-11-30 la ISO no se llegó a montar en `/mnt/iso` y un `rsync -a --delete
+/mnt/iso/ /mnt/nas/` vació el export. La receta solo copia si
+`findmnt` + `test -f casper/vmlinuz` + `test -f .disk/info` dan OK.
 
 ## Requisito "sin monitor" (ver `CLAUDE.md` raíz)
 
