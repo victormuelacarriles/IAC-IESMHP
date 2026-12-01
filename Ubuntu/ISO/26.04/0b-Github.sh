@@ -15,7 +15,7 @@ set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.4-20261201-modoRDP"
+VERSIONSCRIPT="1.5-20261201-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.32.0/24
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
@@ -60,27 +60,67 @@ log "=== 0b-Github.sh (vs$VERSIONSCRIPT) iniciado: $(date) ==="
 log "REPO=$REPO  GITREPO=$GITREPO  DESTDIR=$DESTDIR"
 log "Kernel: $(uname -r)  CPU: $(nproc) cores  RAM: $(free -h | awk '/^Mem:/{print $2}')"
 
+# ─────────────── Modo por defecto según la IP ──
+# Si la tarjeta tiene una IP DINÁMICA (DHCP) en 10.0.32.0/24, es un equipo del
+# AulaESO (clientes ligeros por RDP): el modo por defecto es RDP. Con
+# cualquier otra IP, IP fija o sin IP: Instalación. Se esperan como mucho ESPERA_IP s a que el DHCP dé IP, y se deja
+# de esperar en cuanto hay alguna IPv4 global (aunque sea de otra red).
+# RED_RDP_DEFECTO debe coincidir con RED_SMRD de comun.sh (aquí aún no se puede
+# cargar: el repo no está clonado).
+RED_RDP_DEFECTO="10.0.32"
+ESPERA_IP=10
+MODO_DEFECTO="Instalacion"
+IP_DHCP=""
+for (( i=0; i<ESPERA_IP; i++ )); do
+    # «dynamic» = dirección con tiempo de concesión (DHCP); las fijas no salen.
+    IP_DHCP="$(ip -4 -o addr show scope global dynamic 2>/dev/null \
+               | awk '{split($4,a,"/"); print a[1]}' \
+               | grep -m1 "^${RED_RDP_DEFECTO//./\\.}\\." || true)"
+    [[ -n "$IP_DHCP" ]] && break
+    ip -4 -o addr show scope global 2>/dev/null | grep -q . && break
+    sleep 1
+done
+if [[ -n "$IP_DHCP" ]]; then
+    MODO_DEFECTO="RDP"
+    log "AulaESO: por defecto RDP (IP dinámica ${IP_DHCP} en ${RED_RDP_DEFECTO}.0/24)"
+else
+    log "Sin IP dinámica en ${RED_RDP_DEFECTO}.0/24 ($(ip -4 -o addr show scope global 2>/dev/null | awk '{printf "%s ", $4}')) → modo por defecto: Instalación"
+fi
+
 # ─────────────── Elección de modo ──────
-# «I» (o nada en ESPERA_MODO s) → Instalación: la cadena normal (1-SetupLiveCD.sh).
+# «I» → Instalación: la cadena normal (1-SetupLiveCD.sh).
 # «R» → RDP: el Live queda como cliente ligero (1b-ModoRDP.sh), sin tocar discos.
-# Headless: sin nadie delante vence la espera y se instala igual. Sin terminal
-# (/dev/tty no se puede abrir) no se pregunta: Instalación directamente.
+# Sin tecla en ESPERA_MODO s → MODO_DEFECTO (ver arriba). Headless: vence la
+# espera y se aplica el modo por defecto. Sin terminal (/dev/tty no se puede
+# abrir) no se pregunta: modo por defecto directamente.
 # Se lee de /dev/tty porque el stdin de este script es /dev/null (bug 2026-09-25);
 # la cuenta atrás va solo a la terminal, la decisión queda en el log.
-MODO="Instalacion"
+MODO="$MODO_DEFECTO"
+if [[ "$MODO_DEFECTO" == "RDP" ]]; then
+    TXT_DEFECTO="RDP"
+    LINEA_AULA='  │  AulaESO: por defecto RDP                   │\n'
+    LINEA_I='  │    [I] Instalación                          │\n'
+    LINEA_R='  │    [R] RDP          (por defecto)           │\n'
+else
+    TXT_DEFECTO="Instalación"
+    LINEA_AULA=""
+    LINEA_I='  │    [I] Instalación  (por defecto)           │\n'
+    LINEA_R='  │    [R] RDP          (cliente ligero)        │\n'
+fi
 if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
     exec 3<>/dev/tty
     printf '\n  ┌─────────────────────────────────────────────┐\n' >&3
     printf   '  │  Elige modo:                                │\n' >&3
-    printf   '  │    [I] Instalación  (por defecto)           │\n' >&3
-    printf   '  │    [R] RDP          (cliente ligero)        │\n' >&3
+    [[ -n "$LINEA_AULA" ]] && printf "$LINEA_AULA" >&3
+    printf   "$LINEA_I" >&3
+    printf   "$LINEA_R" >&3
     printf   '  └─────────────────────────────────────────────┘\n' >&3
     for (( seg=ESPERA_MODO; seg>0; seg-- )); do
-        printf '\r  Pulsa I o R — Instalación en %2d s... ' "$seg" >&3
+        printf '\r  Pulsa I o R — %s en %2d s... ' "$TXT_DEFECTO" "$seg" >&3
         TECLA=""
         read -rsn1 -t 1 TECLA <&3 || true
         case "$TECLA" in
-            [Ii]) break ;;
+            [Ii]) MODO="Instalacion"; break ;;
             [Rr]) MODO="RDP"; break ;;
         esac
     done
@@ -94,7 +134,7 @@ if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
     esac
     log "Modo elegido: ${MODO}$([[ $seg -eq 0 ]] && echo ' (por defecto, sin respuesta)')"
 else
-    log "Sin terminal para preguntar: modo ${MODO}."
+    log "Sin terminal para preguntar: modo por defecto ${MODO}."
 fi
 
 # ─────────────── Modo RDP: parte rápida YA ─────

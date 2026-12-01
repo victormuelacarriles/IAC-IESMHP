@@ -109,7 +109,13 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     (Remmina viene en el Live: no necesita red); luego red, hora y clonado, y
     lanza `1c-ModoRDPresto.sh` del repo (`SCRIPT_MODORDP_RESTO`) o, si no se
     pudo clonar, `/iac-iesmhp/1c-ModoRDPresto.sh`.
-  - Sin terminal o sin nadie delante → Instalación (compatible headless).
+  - Sin terminal o sin nadie delante → el modo por defecto (compatible headless).
+  - **Modo por defecto según la IP** (v1.5): antes de preguntar espera hasta
+    10 s a tener IPv4. Si hay una IP **dinámica (DHCP) en `10.0.32.0/24`** →
+    **AulaESO: por defecto RDP** (lo indica en el recuadro y en el log). Con otra
+    red, IP fija o sin IP → por defecto Instalación. `RED_RDP_DEFECTO="10.0.32"`
+    en 0b debe coincidir con `RED_SMRD` de `comun.sh`. ⚠ Sin nadie delante, un
+    equipo con DHCP en 10.0.32.x **ya no se reinstala solo**: hay que pulsar I.
 - En modo RDP la falta de GitHub o un fallo del clonado no abortan.
 
 ### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh — Live CD como cliente ligero RDP
