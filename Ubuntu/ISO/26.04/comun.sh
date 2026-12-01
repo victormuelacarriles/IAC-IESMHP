@@ -66,5 +66,6 @@ FICHERO_AUTORIZADOS="${RAIZSCRIPTS}/Autorizados.txt"
 # centralizan aquí aunque hoy sólo los usen NombreIP.sh y 3-SetupPrimerInicio.sh.
 RED_IABD="10.0.72"            # aula IABD (CEIABD)
 RED_SMRD="10.0.32"            # aula SMRD / SMRV
+RED_ESO="10.0.33"             # AulaESO (clientes ligeros RDP): con DHCP aquí, 0b-Github.sh propone RDP por defecto
 PROXY_IABD="http://10.0.72.140:3128"
 PROXY_SMRD="http://10.0.32.119:3128"

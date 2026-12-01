@@ -15,7 +15,7 @@ set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.5-20261201-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.32.0/24
+VERSIONSCRIPT="1.5-20261201-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO)
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
@@ -61,13 +61,13 @@ log "REPO=$REPO  GITREPO=$GITREPO  DESTDIR=$DESTDIR"
 log "Kernel: $(uname -r)  CPU: $(nproc) cores  RAM: $(free -h | awk '/^Mem:/{print $2}')"
 
 # ─────────────── Modo por defecto según la IP ──
-# Si la tarjeta tiene una IP DINÁMICA (DHCP) en 10.0.32.0/24, es un equipo del
+# Si la tarjeta tiene una IP DINÁMICA (DHCP) en 10.0.33.0/24, es un equipo del
 # AulaESO (clientes ligeros por RDP): el modo por defecto es RDP. Con
 # cualquier otra IP, IP fija o sin IP: Instalación. Se esperan como mucho ESPERA_IP s a que el DHCP dé IP, y se deja
 # de esperar en cuanto hay alguna IPv4 global (aunque sea de otra red).
-# RED_RDP_DEFECTO debe coincidir con RED_SMRD de comun.sh (aquí aún no se puede
+# RED_RDP_DEFECTO debe coincidir con RED_ESO de comun.sh (aquí aún no se puede
 # cargar: el repo no está clonado).
-RED_RDP_DEFECTO="10.0.32"
+RED_RDP_DEFECTO="10.0.33"
 ESPERA_IP=10
 MODO_DEFECTO="Instalacion"
 IP_DHCP=""
