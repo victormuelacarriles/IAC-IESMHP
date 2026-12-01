@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  1b-ModoRDP.sh
+#  1b-ModoRDP.sh  —  PARTE RÁPIDA del modo RDP
 #  Modo "RDP" del Live CD: convierte el Live en un CLIENTE LIGERO (no instala
-#  nada en disco). Lo lanza 0b-Github.sh cuando, al arrancar, se pulsa «R», o
-#  1-SetupLiveCD.sh si se pulsa «R» en la 2ª pregunta (justo antes de borrar).
+#  nada en disco). Lo lanza 0b-Github.sh nada más pulsar «R» (copia de la ISO,
+#  /iac-iesmhp/, sin esperar a la red ni a GitHub), o 1-SetupLiveCD.sh si se
+#  pulsa «R» en la 2ª pregunta (justo antes de borrar).
+#  Solo hace lo que es rápido y no necesita red; lo lento (SSH, desinstalar
+#  LibreOffice y navegadores) lo hace después 1c-ModoRDPresto.sh.
 #
 #  Pasos (en este orden):
-#    1. Instala Remmina + plugin RDP si el Live no lo trae.
+#    1. Comprueba Remmina + plugin RDP (vienen en el Live de 26.04; solo si
+#       faltasen se intenta instalar, y eso sí necesita red).
 #    2. Configura Remmina para el usuario del Live (ubuntu):
 #         - teclado ESPAÑOL (0x040A) en TODAS las conexiones RDP (remmina.pref)
 #         - UNA conexión «10.0.32.X-CAMBIAME!» con destino 10.0.32.X (la X se
@@ -22,7 +26,6 @@
 #           que el profesor siga entrando por SSH (como root, con clave).
 #         - sin bloqueo de pantalla (con la contraseña aleatoria no se podría
 #           desbloquear).
-#    5. Desinstala LibreOffice y los navegadores (deb y snap).
 #
 #  Ubicación: se usa la copia del repo (/opt/IAC-IESMHP/...) o, si no se pudo
 #  clonar, la que 0a-CreaISO.sh mete en la ISO en /iac-iesmhp/ (junto con
@@ -33,7 +36,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.1-20261201"   # 1.1: una sola conexión, 10.0.32.X
+VERSIONSCRIPT="2.0-20261201"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -93,7 +96,7 @@ log "Sesión gráfica: $([[ $HAY_SESION -eq 1 ]] && echo "sí (${WAYLAND_SOCK:-X
 if dpkg -s remmina remmina-plugin-rdp >/dev/null 2>&1; then
     log "Remmina ya está instalado: $(dpkg-query -W -f='${Version}' remmina)"
 else
-    log "Instalando remmina + remmina-plugin-rdp..."
+    warn "El Live no trae Remmina: se instala (necesita red, puede tardar)..."
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q remmina remmina-plugin-rdp </dev/null \
         || err "No se pudo instalar Remmina."
 fi
@@ -101,6 +104,7 @@ fi
 # ═════════════════════════════════════════════════════════════════════════════
 # 2. Configuración de Remmina
 # ═════════════════════════════════════════════════════════════════════════════
+log "Configurando Remmina (teclado español, conexión ${RDP_SERVIDOR})..."
 DIR_PREF="${HOME_LIVE}/.config/remmina"
 DIR_CONEX="${HOME_LIVE}/.local/share/remmina"
 PREF="${DIR_PREF}/remmina.pref"
@@ -191,6 +195,7 @@ fi
 # 3. Lanzar Remmina (solo si hay sesión gráfica; si no, se sigue igual)
 # ═════════════════════════════════════════════════════════════════════════════
 if [[ $HAY_SESION -eq 1 ]]; then
+    log "Lanzando Remmina..."
     como_usuario setsid -f remmina </dev/null >/dev/null 2>&1 \
         && log "Remmina lanzado en la sesión de $USUARIO_LIVE." \
         || warn "No se pudo lanzar Remmina."
@@ -274,32 +279,6 @@ if [[ $HAY_SESION -eq 1 ]]; then
     como_usuario gsettings set org.gnome.desktop.lockdown disable-lock-screen true 2>/dev/null || true
     como_usuario gsettings set org.gnome.shell favorite-apps "['org.remmina.Remmina.desktop']" 2>/dev/null || true
 fi
-
-# ═════════════════════════════════════════════════════════════════════════════
-# 5. Desinstalar LibreOffice y navegadores
-# ═════════════════════════════════════════════════════════════════════════════
-PATRONES_PAQ='^(libreoffice.*|firefox.*|chromium.*|google-chrome.*|microsoft-edge.*|brave-browser.*|epiphany-browser|falkon|konqueror|midori|opera.*|vivaldi.*)$'
-mapfile -t PAQS < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null \
-                    | awk '$1 ~ /^ii/ {print $2}' | grep -E "$PATRONES_PAQ" || true)
-if (( ${#PAQS[@]} )); then
-    log "Desinstalando ${#PAQS[@]} paquetes: ${PAQS[*]}"
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -q "${PAQS[@]}" </dev/null \
-        || warn "apt-get purge devolvió error."
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y -q </dev/null || true
-else
-    log "No hay paquetes deb de LibreOffice ni navegadores."
-fi
-
-# Navegadores en snap. En el Live snapd está enmascarado (0a-CreaISO.sh), así
-# que `snap remove` solo se intenta si snapd responde; si no, se quitan los
-# lanzadores para que no aparezcan ni se puedan abrir.
-for s in firefox chromium brave opera vivaldi libreoffice; do
-    if systemctl is-active --quiet snapd.service 2>/dev/null && snap list "$s" >/dev/null 2>&1; then
-        snap remove --purge "$s" </dev/null && log "snap $s eliminado." || warn "No se pudo eliminar el snap $s."
-    fi
-    rm -f "/snap/bin/${s}" /var/lib/snapd/desktop/applications/${s}_*.desktop 2>/dev/null || true
-done
-rm -f /usr/share/applications/libreoffice*.desktop /usr/share/applications/firefox*.desktop 2>/dev/null || true
 
 log "=== 1b-ModoRDP.sh finalizado: $(date) ==="
 exit 0

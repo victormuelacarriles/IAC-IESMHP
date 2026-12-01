@@ -15,7 +15,7 @@
 # =============================================================================
 set -e
 
-VERSIONSCRIPT="23.5-20261201-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada
+VERSIONSCRIPT="23.6-20261201-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada; 23.6: RDP = 1b + 1c
 
 # Variables comunes del proyecto (REPO, GITREPO, DISTRO, RAIZSCRIPTS, RAIZLOG,
 # versionDISTRO...). Único punto de definición: comun.sh (mismo directorio).
@@ -212,11 +212,17 @@ else
 fi
 
 if [ "$MODO" = "RDP" ]; then
-    # Copia del repo (comun.sh), la de esta carpeta o la embebida en la ISO.
-    SCRIPT_RDP=""
-    for _s in "${SCRIPT_MODORDP:-}" "$_DIR/1b-ModoRDP.sh" /iac-iesmhp/1b-ModoRDP.sh; do
-        if [ -n "$_s" ] && [ -f "$_s" ]; then SCRIPT_RDP="$_s"; break; fi
-    done
+    # Parte rápida (1b: Remmina) y después el resto (1c: SSH, desinstalar).
+    # De cada uno: copia del repo (comun.sh), la de esta carpeta o la de la ISO.
+    _busca() {   # $1 = ruta de comun.sh (puede ir vacía), $2 = nombre del fichero
+        local _s
+        for _s in "$1" "$_DIR/$2" "/iac-iesmhp/$2"; do
+            if [ -n "$_s" ] && [ -f "$_s" ]; then echo "$_s"; return 0; fi
+        done
+        return 1
+    }
+    SCRIPT_RDP="$(_busca "${SCRIPT_MODORDP:-}" 1b-ModoRDP.sh || true)"
+    SCRIPT_RDP_RESTO="$(_busca "${SCRIPT_MODORDP_RESTO:-}" 1c-ModoRDPresto.sh || true)"
     if [ -z "$SCRIPT_RDP" ]; then
         echorojo "No se encuentra 1b-ModoRDP.sh (ni en el repo ni en la ISO). Detenemos."
         sleep 1000 && exit 1
@@ -224,6 +230,12 @@ if [ "$MODO" = "RDP" ]; then
     echoverde "Modo RDP: no se toca ningún disco. Lanzando $SCRIPT_RDP"
     _rc=0
     bash "$SCRIPT_RDP" </dev/null || _rc=$?
+    if [ -n "$SCRIPT_RDP_RESTO" ]; then
+        echoverde "Resto del modo RDP: $SCRIPT_RDP_RESTO"
+        bash "$SCRIPT_RDP_RESTO" </dev/null || echoamarillo "1c-ModoRDPresto.sh terminó con error."
+    else
+        echoamarillo "No se encuentra 1c-ModoRDPresto.sh: sin SSH ni desinstalación."
+    fi
     exit "$_rc"
 fi
 

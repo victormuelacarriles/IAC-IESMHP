@@ -3,19 +3,27 @@
 #  0b-Github.sh
 #  Script de personalización embebido en la ISO.
 #  Se ejecuta como early-command desde el entorno live de Ubuntu.
-#  Clona el repositorio IAC-IESMHP y lanza 1-SetupLiveCD.sh.
+#  LO PRIMERO pregunta el modo (sin esperar a red ni a GitHub):
+#    I / nada → Instalación: red, hora, git, SSH del Live, clona el repo y
+#               lanza 1-SetupLiveCD.sh.
+#    R        → RDP: lanza YA la copia de la ISO de 1b-ModoRDP.sh (configura
+#               Remmina, lo lanza y bloquea la administración); después red,
+#               hora y clonado, y lanza 1c-ModoRDPresto.sh (del repo
+#               actualizado o, si no se pudo clonar, el de la ISO).
 # =============================================================================
 set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.3-20261201-modoRDP"
+VERSIONSCRIPT="1.4-20261201-modoRDP"
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
 # Copia de 1b-ModoRDP.sh (con comun.sh y Autorizados.txt) que 0a-CreaISO.sh mete
 # en la ISO. El modo RDP usa la del repo si se pudo clonar; si no, esta.
 RDP_EMBEBIDO="/iac-iesmhp/1b-ModoRDP.sh"
+RDP_RESTO_EMBEBIDO="/iac-iesmhp/1c-ModoRDPresto.sh"
+RDP_RAPIDO_PENDIENTE=0   # 1 = la ISO no traía 1b: se lanza el del repo tras clonar
 REPO_OK=1          # 0 = no se pudo clonar/actualizar el repo (solo tolerado en RDP)
 
 # ── BLOQUE DE ARRANQUE (única duplicación inevitable del proyecto) ───────────
@@ -87,6 +95,21 @@ if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
     log "Modo elegido: ${MODO}$([[ $seg -eq 0 ]] && echo ' (por defecto, sin respuesta)')"
 else
     log "Sin terminal para preguntar: modo ${MODO}."
+fi
+
+# ─────────────── Modo RDP: parte rápida YA ─────
+# Remmina viene en el Live: la copia de 1b-ModoRDP.sh de la ISO lo configura,
+# lo lanza y bloquea la administración sin esperar a la red ni a GitHub. Lo
+# lento (SSH, desinstalar…) lo hace al final 1c-ModoRDPresto.sh.
+if [[ "$MODO" == "RDP" ]]; then
+    if [[ -f "$RDP_EMBEBIDO" ]]; then
+        log "Configurando y lanzando Remmina (${RDP_EMBEBIDO})..."
+        bash "$RDP_EMBEBIDO" </dev/null || warn "1b-ModoRDP.sh terminó con error ($?)."
+        log "Remmina listo. Ahora el resto (red, GitHub, SSH, desinstalar)…"
+    else
+        warn "La ISO no trae ${RDP_EMBEBIDO}: se usará el del repo tras clonarlo."
+        RDP_RAPIDO_PENDIENTE=1
+    fi
 fi
 
 # ─────────────── Red: esperar DHCP ─────
@@ -195,6 +218,19 @@ if [[ $REPO_OK -eq 1 ]]; then
     log "git instalado: $(git --version 2>/dev/null || echo 'no encontrado')"
 fi
 
+# ─────────────── SSH del Live (solo Instalación) ───
+# Acceso remoto para diagnosticar la instalación (antes lo hacía
+# iac-iesmhp-run.sh ANTES de preguntar el modo, y retrasaba la pregunta). En
+# RDP no: la contraseña del usuario es aleatoria y el SSH lo pone 1c (root con clave).
+if [[ "$MODO" == "Instalacion" ]]; then
+    log "Instalando openssh-server en el Live..."
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y -q openssh-server </dev/null \
+        || warn "No se pudo instalar openssh-server."
+    echo "ubuntu:ubuntu" | chpasswd || warn "No se pudo poner la contraseña a ubuntu."
+    IP_LIVE="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+    log "SSH: ssh ubuntu@${IP_LIVE:-<sin IP>}  (contraseña: ubuntu)"
+fi
+
 # ─────────────── Clonar repo ───────────
 if [[ $REPO_OK -eq 1 ]]; then
     if [[ -d "${DESTDIR}/.git" ]]; then
@@ -218,21 +254,32 @@ if [[ -f "$COMUN" ]]; then
     # shellcheck disable=SC1090
     source "$COMUN"
     SCRIPT_INSTALL="$SCRIPT_LIVECD"
-    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${SCRIPT_MODORDP:-$(dirname "$SCRIPT_LIVECD")/1b-ModoRDP.sh}"
+    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${SCRIPT_MODORDP_RESTO:-$(dirname "$SCRIPT_LIVECD")/1c-ModoRDPresto.sh}"
     log "comun.sh cargado — modo $MODO — SCRIPT_INSTALL=$SCRIPT_INSTALL"
 else
     # Fallback si comun.sh no estuviera (repo antiguo): ruta directa.
     SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1-SetupLiveCD.sh"
-    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1b-ModoRDP.sh"
+    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1c-ModoRDPresto.sh"
     warn "comun.sh no encontrado en $COMUN — usando ruta directa $SCRIPT_INSTALL"
 fi
 
+# Modo RDP: si la ISO no traía 1b, la parte rápida se hace ahora con la del repo.
+if [[ "$MODO" == "RDP" && $RDP_RAPIDO_PENDIENTE -eq 1 ]]; then
+    RDP_RAPIDO_REPO="$(dirname "$SCRIPT_INSTALL")/1b-ModoRDP.sh"
+    if [[ $REPO_OK -eq 1 && -f "$RDP_RAPIDO_REPO" ]]; then
+        log "Configurando y lanzando Remmina (${RDP_RAPIDO_REPO})..."
+        bash "$RDP_RAPIDO_REPO" </dev/null || warn "1b-ModoRDP.sh terminó con error."
+    else
+        warn "No hay 1b-ModoRDP.sh ni en la ISO ni en el repo: Remmina sin configurar."
+    fi
+fi
+
 # Modo RDP sin repo (sin GitHub o clonado fallido) o con un repo que aún no
-# trae 1b-ModoRDP.sh: se usa la copia que 0a-CreaISO.sh mete en la ISO.
+# trae 1c-ModoRDPresto.sh: se usa la copia que 0a-CreaISO.sh mete en la ISO.
 if [[ "$MODO" == "RDP" ]] && { [[ $REPO_OK -eq 0 ]] || [[ ! -f "$SCRIPT_INSTALL" ]]; }; then
-    [[ -f "$RDP_EMBEBIDO" ]] || err "No hay 1b-ModoRDP.sh ni en el repo ni en la ISO (${RDP_EMBEBIDO})."
-    SCRIPT_INSTALL="$RDP_EMBEBIDO"
-    warn "Modo RDP con la copia de la ISO: $SCRIPT_INSTALL"
+    [[ -f "$RDP_RESTO_EMBEBIDO" ]] || err "No hay 1c-ModoRDPresto.sh ni en el repo ni en la ISO (${RDP_RESTO_EMBEBIDO})."
+    SCRIPT_INSTALL="$RDP_RESTO_EMBEBIDO"
+    warn "Resto del modo RDP con la copia de la ISO: $SCRIPT_INSTALL"
 fi
 
 # ─────────────── Verificar script ──────

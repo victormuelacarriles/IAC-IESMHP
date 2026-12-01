@@ -24,8 +24,9 @@ Automatización del despliegue de Ubuntu 26.04 Desktop en equipos del IES Miguel
   └── [ISO bootea]
        └── iac-iesmhp-launch.sh    ← autostart GNOME del Live CD, abre terminal
             └── iac-iesmhp-run.sh  ← instalado en el squashfs por 0a-CreaISO.sh
-                 └── 0b-Github.sh  ← clona el repo IAC-IESMHP desde GitHub
-                      └── 1-SetupLiveCD.sh         ← particiona discos, monta squashfs capas, prepara chroot
+                 └── 0b-Github.sh  ← PRIMERO pregunta el modo (I/R); luego red, hora, clona el repo
+                      ├── [R] 1b-ModoRDP.sh (copia de la ISO, al instante) → 1c-ModoRDPresto.sh (del repo)
+                      └── [I] 1-SetupLiveCD.sh     ← particiona discos, monta squashfs capas, prepara chroot
                            └── 2-SetupSOdesdeLiveCD.sh  ← corre DENTRO del chroot, configura el SO instalado
                                 └── [reboot → primer arranque]
                                      └── 3-SetupPrimerInicio.service  ← systemd oneshot, configura hostname/IP/Ansible
@@ -99,25 +100,31 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 - Enmascara `/usr/sbin/update-initramfs` → `/bin/true` y desactiva `man-db auto-update` antes de cualquier `apt-get install` para evitar bloqueos en el entorno live.
 - Espera red con 12 reintentos (5 s cada uno) antes de clonar el repo.
 - El repo se clona en `/opt/IAC-IESMHP`.
-- **Elección de modo** (v1.1, 2026-11-30): al empezar pregunta 30 s por `/dev/tty`:
-  `I` o nada → Instalación (`1-SetupLiveCD.sh`); `R` → modo RDP (`1b-ModoRDP.sh`,
-  `SCRIPT_MODORDP` en `comun.sh`). Sin terminal o sin nadie delante → Instalación
-  (compatible headless).
-- En modo RDP la falta de GitHub o un fallo del clonado no abortan: se usa la
-  copia `/iac-iesmhp/1b-ModoRDP.sh` que `0a-CreaISO.sh` (v1.2) mete en la ISO
-  junto a `comun.sh` y `Autorizados.txt`.
+- **Elección de modo** (v1.1, 2026-11-30; v1.4, 2026-12-01): es **lo primero**
+  (el wrapper `iac-iesmhp-run.sh` ya no hace `apt`/git/ssh antes de lanzar 0b,
+  `0a-CreaISO.sh` v1.3). Pregunta 30 s por `/dev/tty` y muestra la tecla pulsada:
+  - `I` o nada → Instalación: red, hora, git, **`openssh-server` + `ubuntu:ubuntu`
+    en el Live** (antes en el wrapper), clonado y `1-SetupLiveCD.sh`.
+  - `R` → RDP: lanza **al instante** la copia de la ISO `/iac-iesmhp/1b-ModoRDP.sh`
+    (Remmina viene en el Live: no necesita red); luego red, hora y clonado, y
+    lanza `1c-ModoRDPresto.sh` del repo (`SCRIPT_MODORDP_RESTO`) o, si no se
+    pudo clonar, `/iac-iesmhp/1c-ModoRDPresto.sh`.
+  - Sin terminal o sin nadie delante → Instalación (compatible headless).
+- En modo RDP la falta de GitHub o un fallo del clonado no abortan.
 
-### 1b-ModoRDP.sh — Live CD como cliente ligero RDP
-- No toca discos. Instala/configura Remmina (teclado español global
+### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh — Live CD como cliente ligero RDP
+- **1b (v2.0) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
   `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
   destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
   ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa) y lo lanza
-  si hay sesión gráfica.
-- Lo lanza `0b-Github.sh` (1ª pregunta) o `1-SetupLiveCD.sh` (2ª pregunta).
-- Bloquea al usuario `ubuntu`: contraseña aleatoria (solo en
-  `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin `NOPASSWD` de
-  casper, regla polkit que niega instalar; mantenimiento por `ssh root@IP` con las
-  claves de `Autorizados.txt`. Después purga LibreOffice y navegadores.
+  si hay sesión gráfica. Después bloquea al usuario `ubuntu`: contraseña aleatoria
+  (solo en `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin
+  `NOPASSWD` de casper, regla polkit que niega instalar; claves de
+  `Autorizados.txt` en `/root/.ssh/authorized_keys`.
+- **1c (v1.0) = resto, lento**: instala/arranca `openssh-server` (`ssh root@IP`
+  con clave) y purga LibreOffice y navegadores. Ningún fallo es fatal.
+- Los lanza `0b-Github.sh` (1ª pregunta: 1b de la ISO, 1c del repo) o
+  `1-SetupLiveCD.sh` (2ª pregunta: 1b y luego 1c).
 
 ### 1-SetupLiveCD.sh — Particionado e instalación del FS (v23.x-zfs)
 - **Detección de discos**: ignora USB y loop; usa `lsblk -dno NAME,SIZE,TRAN`.

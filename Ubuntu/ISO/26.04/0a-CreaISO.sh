@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.2-20261130"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh)
+VERSIONSCRIPT="1.3-20261201"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -30,6 +30,7 @@ WALLPAPER_PNG="${4:-${SCRIPT_DIR}/imagenesIES/FondoIES-Ubuntu.png}"
 # Modo RDP (cliente ligero): se embebe en la ISO en /iac-iesmhp/ con su comun.sh
 # y las claves SSH, para poder usarlo aunque no se pueda clonar el repo.
 RDP_SCRIPT="${SCRIPT_DIR}/1b-ModoRDP.sh"
+RDP_RESTO_SCRIPT="${SCRIPT_DIR}/1c-ModoRDPresto.sh"
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
 
@@ -101,6 +102,7 @@ check_inputs() {
     [[ -f "$WALLPAPER_PNG" ]] || err "No se encuentra el PNG: ${WALLPAPER_PNG}"
     log "Modo RDP     : ${RDP_SCRIPT}"
     [[ -f "$RDP_SCRIPT" ]] || err "No se encuentra el script del modo RDP: ${RDP_SCRIPT}"
+    [[ -f "$RDP_RESTO_SCRIPT" ]] || err "No se encuentra el script del modo RDP: ${RDP_RESTO_SCRIPT}"
     [[ -f "$COMUN_SH" ]]   || err "No se encuentra comun.sh: ${COMUN_SH}"
     [[ -f "$AUTORIZADOS_TXT" ]] || warn "No se encuentra ${AUTORIZADOS_TXT} (claves SSH del modo RDP)."
 }
@@ -326,12 +328,14 @@ customize_squashfs() {
     chmod +x "${SQUASHFS_DIR}/0b-Github.sh"
 
     # ── Modo RDP embebido (/iac-iesmhp/) ───────────────────────────────────
-    # 0b-Github.sh (tecla «R») usa 1b-ModoRDP.sh del repo clonado; si no hay
-    # GitHub o el clonado falla, usa esta copia. 1b carga comun.sh de su misma
-    # carpeta y toma de ahí Autorizados.txt (claves SSH de root).
-    log "Copiando 1b-ModoRDP.sh + comun.sh + Autorizados.txt a /iac-iesmhp/ del Live"
+    # 0b-Github.sh (tecla «R») lanza YA esta copia de 1b-ModoRDP.sh (Remmina,
+    # sin esperar a la red) y, tras clonar, el 1c-ModoRDPresto.sh del repo; si no
+    # hay GitHub o el clonado falla, usa esta copia de 1c. Ambos cargan comun.sh
+    # de su misma carpeta; 1b toma de ahí Autorizados.txt (claves SSH de root).
+    log "Copiando 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + comun.sh + Autorizados.txt a /iac-iesmhp/ del Live"
     install -d -m 755 "${SQUASHFS_DIR}/iac-iesmhp"
     install -m 755 "${RDP_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1b-ModoRDP.sh"
+    install -m 755 "${RDP_RESTO_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1c-ModoRDPresto.sh"
     install -m 644 "${COMUN_SH}"   "${SQUASHFS_DIR}/iac-iesmhp/comun.sh"
     if [[ -f "${AUTORIZADOS_TXT}" ]]; then
         install -m 644 "${AUTORIZADOS_TXT}" "${SQUASHFS_DIR}/iac-iesmhp/Autorizados.txt"
@@ -420,29 +424,11 @@ echo "────────────────────────�
 sudo systemctl stop snap.ubuntu-desktop-bootstrap.subiquity-server.service 2>/dev/null || true
 pkill -f "ubuntu-desktop-bootstrap" 2>/dev/null || true
 
-
-
-echo "Actualizamos repositorios..."
-sudo apt-get update -qq
-
-echo "Instalamos git en el entorno live... "
-sudo DEBIAN_FRONTEND=noninteractive apt-get install git -y -qq
-
-echo "Instalamos ssh en el entorno live... "
-sudo DEBIAN_FRONTEND=noninteractive apt-get install openssh-server -y -qq
-
-echo "Establecemos contraseña para el usuario 'ubuntu' (ubuntu/ubuntu)..."
-sudo -S sh -c 'echo "ubuntu:ubuntu" | chpasswd'
-
-IP=$(hostname -I | awk '{print $1}')
-if [[ -n "$IP" ]]; then
-    echo "SSH activo. Puedes conectarte a este entorno live con:"
-    echo "  ssh ubuntu@${IP}  (contraseña: ubuntu)"
-else
-    echo "No se pudo detectar la IP. SSH puede no estar accesible."
-fi
-
-echo "Lanzamos el script github de instalación (0b-Github.sh)..."
+# Nada de apt aquí: 0b-Github.sh pregunta el modo LO PRIMERO. El apt-get
+# update, git, openssh-server y la contraseña ubuntu/ubuntu que se hacían aquí
+# retrasaban la pregunta; ahora los hace 0b después de elegir (SSH y
+# contraseña solo en Instalación).
+echo "Lanzamos el script de arranque (0b-Github.sh)..."
 # </dev/null: sin terminal como stdin, ningún apt-get de la cadena (0b → 1 → 2)
 # puede quedar DETENIDO (estado 'T') al tener stdout = tee (bug 2026-09-25).
 sudo /bin/bash /0b-Github.sh </dev/null 2>&1 | tee "${LOG_FILE}"
