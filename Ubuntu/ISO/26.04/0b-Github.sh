@@ -9,7 +9,7 @@ set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.2-20261130-modoRDP"
+VERSIONSCRIPT="1.3-20261201-modoRDP"
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
@@ -78,6 +78,12 @@ if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
     done
     printf '\n\n' >&3
     exec 3>&-
+    # Confirmación visible de la tecla pulsada (solo I/R salen del bucle antes
+    # de tiempo, así que TECLA solo vale I/R si se pulsó una de ellas).
+    case "$TECLA" in
+        [Rr]) echo "  Pulsado R -> Entrando en modo RDP" ;;
+        [Ii]) echo "  Pulsado I -> Procediendo a instalar" ;;
+    esac
     log "Modo elegido: ${MODO}$([[ $seg -eq 0 ]] && echo ' (por defecto, sin respuesta)')"
 else
     log "Sin terminal para preguntar: modo ${MODO}."

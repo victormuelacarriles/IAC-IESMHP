@@ -15,7 +15,7 @@
 # =============================================================================
 set -e
 
-VERSIONSCRIPT="23.4-20261201-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos
+VERSIONSCRIPT="23.5-20261201-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada
 
 # Variables comunes del proyecto (REPO, GITREPO, DISTRO, RAIZSCRIPTS, RAIZLOG,
 # versionDISTRO...). Único punto de definición: comun.sh (mismo directorio).
@@ -200,6 +200,12 @@ if [ -r /dev/tty ] && [ -w /dev/tty ] && ( : </dev/tty ) 2>/dev/null; then
     done
     printf '\n\n' >&3
     exec 3>&-
+    # Confirmación visible de la tecla pulsada (solo I/R salen del bucle antes
+    # de tiempo, así que TECLA solo vale I/R si se pulsó una de ellas).
+    case "$TECLA" in
+        [Rr]) echo "  Pulsado R -> Entrando en modo RDP" ;;
+        [Ii]) echo "  Pulsado I -> Procediendo a instalar" ;;
+    esac
     echoverde "Modo elegido (2ª pregunta): ${MODO}$([ "$seg" -eq 0 ] && echo ' (por defecto, sin respuesta)')"
 else
     echoamarillo "Sin terminal para la 2ª pregunta: modo ${MODO}."
