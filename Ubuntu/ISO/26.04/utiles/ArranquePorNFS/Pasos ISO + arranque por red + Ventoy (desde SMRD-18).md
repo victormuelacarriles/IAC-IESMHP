@@ -139,6 +139,20 @@ EOF
 cd "$REPO/Ubuntu/ISO/26.04/utiles/ArranquePorNFS/iso arranque por nfs"
 ./crea-iso-arranque-nfs.sh "$USBNFS" "$ISO_RED"
 ls -lh "$ISO_RED"          # ~120 MB
+```
+
+### 3c. Comprobar que todo es coherente (antes de desmontar)
+
+El kernel y el initrd de la ISO de red, los de la ISO IESMHP y los de la cabina
+tienen que ser **idénticos**. Así se ve también que la cabina tiene la imagen nueva:
+
+```bash
+T=$(mktemp -d)
+xorriso -osirrox on -indev "$ISO_RED" -extract /live/img1 "$T/red" 2>/dev/null
+md5sum "$T"/red/vmlinuz /mnt/iso/casper/vmlinuz /mnt/nas/casper/vmlinuz
+md5sum "$T"/red/initrd  /mnt/iso/casper/initrd  /mnt/nas/casper/initrd
+cmp /mnt/iso/casper/minimal.standard.live.squashfs /mnt/nas/casper/minimal.standard.live.squashfs && echo "squashfs live: igual"
+rm -rf "$T"
 umount /mnt/nas /mnt/iso
 ```
 
@@ -149,6 +163,12 @@ umount /mnt/nas /mnt/iso
   > 1024 y el NAS rechaza el montaje NFS. Casper acaba en la shell `(initramfs)` con
   *«Unable to find a live file system on the network»* (pasó el 2026-12-01 con la VM
   `/home/vmuela/vmware/arrancadered`). Los equipos reales no pasan por NAT.
+- ⚠️ **Haz los cambios de la VM (CD, red…) desde la propia ventana de VMware**,
+  *VM → Settings*, y **comprueba que la red sigue en Bridged** antes de arrancar.
+  Si se edita la `.vmx` a mano con la VM abierta en VMware, al cambiar luego
+  cualquier cosa en *Settings* VMware guarda su configuración en memoria y
+  **vuelve a poner NAT**. Pasó el 2026-12-01: falló otra vez con el mismo error.
+  Para comprobarlo: `grep connectionType /home/vmuela/vmware/arrancadered/arrancadered.vmx`.
 
 Si aun así falla, desde la shell `(initramfs)`:
 
