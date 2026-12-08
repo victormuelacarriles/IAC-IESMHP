@@ -3,7 +3,7 @@
 #"set -e" significa que el script se detendrá si ocurre un error
 set -e # lo desactivamos para que no se pare en errores de 
 
-VERSIONSCRIPT="22.25-20260925"       #Versión del script
+VERSIONSCRIPT="22.26-20261208"       #Versión del script
 SCRIPT3=$(basename "$0")
 echo "$SCRIPT3 (vs$VERSIONSCRIPT)"
 #Nos quedamos solo con el nombre del script sin ruta
@@ -211,11 +211,7 @@ echoverde "=== $SCRIPT3 detenido: $(date) ==="
 
 
 # echoverde "Arreglando posibles problemas de configuración de paquetes..."
-# # Pre-configurar debconf ANTES de dpkg --configure -a para que el postinst de gdm3
-# # no regenere /etc/gdm3/custom.conf con auto-login habilitado (valores del Live CD).
 # export DEBIAN_FRONTEND=noninteractive
-# echo "gdm3 gdm3/daemon_section/AutomaticLoginEnable boolean false" | debconf-set-selections 2>/dev/null || true
-# echo "gdm3 gdm3/daemon_section/AutomaticLogin string " | debconf-set-selections 2>/dev/null || true
 # dpkg --configure -a -o Dpkg::Options::="--force-confold"
 
 # echoverde "Configuramos proxy de aula si procede..."
@@ -358,26 +354,9 @@ if echo "$_VIRT" | grep -qi "vmware"; then
     echoverde "VMware Wayland: open-vm-tools-desktop instalado, LIBGL_ALWAYS_SOFTWARE=1 confirmado"
 fi
 
-# Re-aplicar configuración GDM post-upgrade: si gdm3 se actualizó, su postinst puede
-# haber regenerado custom.conf con los valores del Live CD (AutomaticLoginEnable=true).
-echoverde "Re-aplicando configuración GDM (deshabilitar auto-login post-upgrade)..."
-mkdir -p /etc/gdm3
-cat > /etc/gdm3/custom.conf << 'GDM3POSTEOF'
-[daemon]
-AutomaticLoginEnable=false
-TimedLoginEnable=false
-InitialSetupEnable=false
-WaylandEnable=true
-
-[security]
-
-[xdmcp]
-
-[chooser]
-
-[debug]
-GDM3POSTEOF
-echoverde "GDM: auto-login e initial-setup deshabilitados, Wayland habilitado (post-upgrade)"
+# (v22.26) Eliminada la re-escritura de /etc/gdm3/custom.conf tras el upgrade: el
+# postinst de gdm3 no lo regenera y el full-upgrade usa --force-confold. La única
+# escritura es la de 2-SetupSOdesdeLiveCD.sh. Ver RegistroDeCambios/20261208-Cambios.md.
 
 # Limpiar caché de paquetes
 echoverde "Limpiando caché de paquetes segunda vez..."

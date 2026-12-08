@@ -41,3 +41,22 @@
     name: sshpass
     state: present
     update_cache: false
+
+# --- Limpieza: iac-gdm-noautologin.service (eliminado del IaC el 2026-12-08) ---
+# Lo instalaba 2-SetupSOdesdeLiveCD.sh (<= v23.11). Reescribía /etc/gdm3/custom.conf
+# en CADA arranque y pisaba cualquier cambio legítimo (inicio automático, [debug]...).
+# Se borra igual que haría 'systemctl disable' + rm, pero SIN systemctl ni
+# daemon-reload (desde Ansible se cuelgan en el primer arranque; ver rol rdp).
+# Hasta el próximo arranque systemd lo sigue viendo cargado; no importa: es un
+# oneshot que ya se ejecutó. custom.conf se queda como está (el canónico).
+# En equipos instalados desde el 2026-12-08 no existe nada de esto (no cambia nada).
+- name: Quitar iac-gdm-noautologin.service (enlaces de habilitado, unidad y script)
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/display-manager.service.wants/iac-gdm-noautologin.service
+    - /etc/systemd/system/gdm.service.wants/iac-gdm-noautologin.service
+    - /etc/systemd/system/gdm3.service.wants/iac-gdm-noautologin.service
+    - /etc/systemd/system/iac-gdm-noautologin.service
+    - /usr/local/sbin/iac-gdm-noautologin.sh

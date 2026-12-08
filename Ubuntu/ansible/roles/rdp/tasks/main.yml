@@ -9,7 +9,7 @@
 # grd.conf). En su lugar se DESPLIEGAN directamente los dos ficheros de
 # configuración (texto plano, deterministas), y un servicio
 # `iac-rdp-config.service` los reafirma en CADA arranque, Before=
-# gnome-remote-desktop.service (mismo patrón que `iac-gdm-noautologin.service`).
+# gnome-remote-desktop.service (servicio oneshot que corre antes del daemon en cada arranque).
 
 - name: Instalar gnome-remote-desktop (servidor RDP nativo de GNOME)
   apt:

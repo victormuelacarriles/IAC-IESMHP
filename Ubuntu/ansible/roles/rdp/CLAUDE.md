@@ -42,7 +42,7 @@ configuración**, que son texto plano y deterministas.
    **habilita creando el symlink `.wants` a mano** (módulo `file`, no
    `systemd`/`daemon-reload`/`enable` — ver bugs 2026-05-17). En cada arranque
    reafirma los ficheros **y arrastra (`Wants=`) al daemon RDP** ordenado
-   después (mismo patrón que `iac-gdm-noautologin.service`).
+   después.
 7. Lee `grdctl --system status` y, **solo si el RDP no está ya habilitado con
    las rutas TLS correctas**: para el daemon → ejecuta `iac-rdp-config.sh` →
    arranca el daemon (con el daemon parado nadie puede pisar `grd.conf`).
