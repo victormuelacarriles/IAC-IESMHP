@@ -24,8 +24,9 @@ Automatización del despliegue de Ubuntu 26.04 Desktop en equipos del IES Miguel
   └── [ISO bootea]
        └── iac-iesmhp-launch.sh    ← autostart GNOME del Live CD, abre terminal
             └── iac-iesmhp-run.sh  ← instalado en el squashfs por 0a-CreaISO.sh
-                 └── 0b-Github.sh  ← clona el repo IAC-IESMHP desde GitHub
-                      └── 1-SetupLiveCD.sh         ← particiona discos, monta squashfs capas, prepara chroot
+                 └── 0b-Github.sh  ← PRIMERO pregunta el modo (I/R); luego red, hora, clona el repo
+                      ├── [R] 1b-ModoRDP.sh (copia de la ISO, al instante) → 1c-ModoRDPresto.sh (del repo)
+                      └── [I] 1-SetupLiveCD.sh     ← particiona discos, monta squashfs capas, prepara chroot
                            └── 2-SetupSOdesdeLiveCD.sh  ← corre DENTRO del chroot, configura el SO instalado
                                 └── [reboot → primer arranque]
                                      └── 3-SetupPrimerInicio.service  ← systemd oneshot, configura hostname/IP/Ansible
@@ -99,6 +100,37 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 - Enmascara `/usr/sbin/update-initramfs` → `/bin/true` y desactiva `man-db auto-update` antes de cualquier `apt-get install` para evitar bloqueos en el entorno live.
 - Espera red con 12 reintentos (5 s cada uno) antes de clonar el repo.
 - El repo se clona en `/opt/IAC-IESMHP`.
+- **Elección de modo** (v1.1, 2026-11-30; v1.4, 2026-12-01): es **lo primero**
+  (el wrapper `iac-iesmhp-run.sh` ya no hace `apt`/git/ssh antes de lanzar 0b,
+  `0a-CreaISO.sh` v1.3). Pregunta 30 s por `/dev/tty` y muestra la tecla pulsada:
+  - `I` o nada → Instalación: red, hora, git, **`openssh-server` + `ubuntu:ubuntu`
+    en el Live** (antes en el wrapper), clonado y `1-SetupLiveCD.sh`.
+  - `R` → RDP: lanza **al instante** la copia de la ISO `/iac-iesmhp/1b-ModoRDP.sh`
+    (Remmina viene en el Live: no necesita red); luego red, hora y clonado, y
+    lanza `1c-ModoRDPresto.sh` del repo (`SCRIPT_MODORDP_RESTO`) o, si no se
+    pudo clonar, `/iac-iesmhp/1c-ModoRDPresto.sh`.
+  - Sin terminal o sin nadie delante → el modo por defecto (compatible headless).
+  - **Modo por defecto según la IP** (v1.5): antes de preguntar espera hasta
+    10 s a tener IPv4. Si hay una IP **dinámica (DHCP) en `10.0.33.0/24`** →
+    **AulaESO: por defecto RDP** (lo indica en el recuadro y en el log). Con otra
+    red, IP fija o sin IP → por defecto Instalación. `RED_RDP_DEFECTO="10.0.33"`
+    en 0b debe coincidir con `RED_ESO` de `comun.sh`. ⚠ Sin nadie delante, un
+    equipo con DHCP en 10.0.33.x **ya no se reinstala solo**: hay que pulsar I.
+- En modo RDP la falta de GitHub o un fallo del clonado no abortan.
+
+### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh — Live CD como cliente ligero RDP
+- **1b (v2.0) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
+  `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
+  destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
+  ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa) y lo lanza
+  si hay sesión gráfica. Después bloquea al usuario `ubuntu`: contraseña aleatoria
+  (solo en `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin
+  `NOPASSWD` de casper, regla polkit que niega instalar; claves de
+  `Autorizados.txt` en `/root/.ssh/authorized_keys`.
+- **1c (v1.0) = resto, lento**: instala/arranca `openssh-server` (`ssh root@IP`
+  con clave) y purga LibreOffice y navegadores. Ningún fallo es fatal.
+- Los lanza `0b-Github.sh` (1ª pregunta: 1b de la ISO, 1c del repo) o
+  `1-SetupLiveCD.sh` (2ª pregunta: 1b y luego 1c).
 
 ### 1-SetupLiveCD.sh — Particionado e instalación del FS (v23.x-zfs)
 - **Detección de discos**: ignora USB y loop; usa `lsblk -dno NAME,SIZE,TRAN`.
@@ -106,6 +138,13 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   todos los bloques que se ramifican según hardware.
   - 2×NVMe → `PERFIL=DISTANCIA` (pequeño=`/` ext4, grande=`rpool` ZFS → `/home`)
   - NVMe+SD → `PERFIL=CEIABD` (NVMe lleva `/` ext4 + `rpool` ZFS; SD lleva `tank` ZFS)
+- **2ª pregunta de modo** (v23.4, 2026-12-01): tras detectar los discos y
+  **antes de borrar nada**, avisa del perfil y de los discos que se van a borrar
+  (o de que no hay configuración válida, guardada en `NO_VALIDO`) y vuelve a
+  preguntar 30 s por `/dev/tty`: `I` o nada → sigue (o se detiene con
+  `sleep 1000` si no hay configuración válida, como antes); `R` → lanza
+  `1b-ModoRDP.sh` (repo, misma carpeta o `/iac-iesmhp/`) sin tocar discos.
+  Descarta teclas pulsadas antes de preguntar. Sin terminal → Instalación.
 - **Esquema de particiones** (ambos con `sgdisk` y tipos GPT correctos):
   - **DISTANCIA (ZFS en /home desde 2026-09-27, v23.3)**: NVMe pequeño con
     `p1` 1 GiB EF00 (EFI) + `p2` 16 GiB 8200 (swap) + `p3` resto 8300
@@ -233,7 +272,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 ### Configuración Ansible (post-instalación)
 La fase Ansible (software, NFS de aula, drivers, claves SSH…) está **documentada con sus propios CLAUDE.md** dentro de `Ubuntu/ansible/`:
 - `Ubuntu/ansible/CLAUDE.md` — describe `roles.yaml` (playbook maestro), inventarios `*.ini`, comandos de ejecución, estado de cada rol (activo/comentado/legacy) y convenciones (caché apt, detección de aula por IP, equipo `-00` = servidor NFS).
-- `Ubuntu/ansible/roles/<rol>/CLAUDE.md` — un fichero por rol (`basicos`, `horaHTTP` (sincroniza la hora en cada arranque por NTP y, si está filtrado el UDP 123, por HTTP; service+timer), `clienteNAS`, `certificados`, `comparteaula` + legacy `comparteaula32`/`comparteaula72`, `DirtyFrag`, `flatpak`, `DesinstalaLibreOffice` (purga el LibreOffice nativo para usar el Flatpak; comentado en `roles.yaml`), `nvidia`, `obs` (OBS como `.deb`; comentado en `roles.yaml`, se usa el Flatpak; playbook propio `obs.yaml`), `vscode`, `rdp` (servidor RDP nativo de GNOME; sustituye al antiguo `xrdp`), `vmware`, `Docker` (instalación de sistema para uso rootless; sustituye al antiguo `contenedores`), `preparaAD` (prerequisitos de unión a dominio Active Directory; no une por defecto)) con tareas, variables e issues conocidos.
+- `Ubuntu/ansible/roles/<rol>/CLAUDE.md` — un fichero por rol (`basicos`, `horaHTTP` (sincroniza la hora en cada arranque por NTP y, si está filtrado el UDP 123, por HTTP; service+timer), `clienteNAS`, `certificados`, `comparteaula` + legacy `comparteaula32`/`comparteaula72`, `DirtyFrag`, `flatpak`, `DesinstalaLibreOffice` (purga el LibreOffice nativo para usar el Flatpak; comentado en `roles.yaml`), `nvidia`, `obs` (OBS como `.deb`; comentado en `roles.yaml`, se usa el Flatpak; playbook propio `obs.yaml`), `vscode`, `AWScli` (AWS CLI v2 de sistema; instala o actualiza a la última, timer semanal), `Terraform` (Terraform de HashiCorp de sistema; instala o actualiza a la última, timer semanal), `rdp` (servidor RDP nativo de GNOME; sustituye al antiguo `xrdp`), `vmware`, `Docker` (instalación de sistema para uso rootless; sustituye al antiguo `contenedores`), `preparaAD` (prerequisitos de unión a dominio Active Directory; no une por defecto)) con tareas, variables e issues conocidos.
 - `Ubuntu/ansible/rolesUsuario/CLAUDE.md` — configuraciones por usuario (`~/.ssh`, dotfiles…), ejecutadas **como el usuario** (no root). Carpeta nueva, en construcción; aún no enganchada a `roles.yaml`.
 - **Al diagnosticar/modificar la fase Ansible, leer primero esos CLAUDE.md** (sobre todo el de `Ubuntu/ansible/` para saber qué roles están activos en `roles.yaml`).
 - **⛔ Requisito VMware**: VMware Workstation debe quedar instalado y **nunca** pedir «Kernel Module Updater» ni contraseña para compilar. El primer arranque instala un kernel nuevo (`full-upgrade`) y Ansible corre sin reiniciar, así que el rol `vmware` (el **último** de `roles.yaml`) compila vmmon/vmnet para **todos** los kernels y deja hooks en `/etc/kernel/{postinst.d,header_postinst.d}` + `iac-vmware-modulos.service`. Cualquier cambio en el orden de `roles.yaml`, el upgrade del script 3 o el kernel debe respetarlo. Detalle en `Ubuntu/ansible/roles/vmware/CLAUDE.md`.
@@ -373,6 +412,9 @@ extraído** de la ISO (`casper/`), no el `.iso`. Parámetros de arranque:
   copia de `/etc/default/grub` + `/etc/grub.d` en `/root/grub-backup-*.tar.gz`,
   **desactiva todas las demás entradas de GRUB** y crea `/etc/grub.d/09_nfs_live`
   como entrada por defecto (timeout 5 s). `--restaurar <copia>` lo deshace.
+- **Receta completa desde SMRD-18** (ISO + cabina + ISO de red + VM + Ventoy):
+  `Pasos ISO + arranque por red + Ventoy (desde SMRD-18).md`. VM de prueba en
+  **Bridged** (con NAT el NAS rechaza el NFS).
 - **`iso arranque por nfs/crea-iso-arranque-nfs.sh`** + `Pasos para generar una
   iso autorrancable.md` (opción B): USB/ISO híbrida pequeña, solo UEFI (shim y
   GRUB firmados de la ISO oficial), con un menú de servidores NFS; en BIOS muestra

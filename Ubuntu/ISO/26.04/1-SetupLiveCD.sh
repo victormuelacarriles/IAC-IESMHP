@@ -15,7 +15,7 @@
 # =============================================================================
 set -e
 
-VERSIONSCRIPT="23.3-20260927-Ubuntu-zfs"
+VERSIONSCRIPT="23.6-20261201-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada; 23.6: RDP = 1b + 1c
 
 # Variables comunes del proyecto (REPO, GITREPO, DISTRO, RAIZSCRIPTS, RAIZLOG,
 # versionDISTRO...). Único punto de definición: comun.sh (mismo directorio).
@@ -126,37 +126,122 @@ echo "DISCOS_M2[0]: ${DISCOS_M2[0]:-<vacío>}"
 echo "DISCOS_M2[1]: ${DISCOS_M2[1]:-<vacío>}"
 echo "DISCOS_SD[0]: ${DISCOS_SD[0]:-<vacío>}"
 
+# Perfil de particionado. Si no hay una configuración válida, NO_VALIDO guarda
+# el motivo: se avisa en la segunda pregunta de modo y, si se sigue con la
+# Instalación, el script se detiene como siempre (sin tocar los discos).
+PERFIL=""; DISK_SMALL=""; DISK_BIG=""; NO_VALIDO=""
 if [ -z "${DISCOS_M2[0]:-}" ]; then
-    echorojo "No se encontraron discos NVMe. Asegúrate de que el equipo tiene discos conectados."
-    sleep 1000 && exit 1
-else
-    if [ -z "${DISCOS_M2[1]:-}" ]; then
-        # Solo hay un NVMe → buscamos un SD como disco grande (perfil CEIABD)
-        if [ -z "${DISCOS_SD[0]:-}" ]; then
-            echorojo "No hay segundo disco SD (hay sólo un NVMe sin disco secundario). Detenemos."
-            sleep 1000 && exit 1
-        else
-            DISK_SMALL="/dev/${DISCOS_M2[0]}"
-            DISK_BIG="/dev/${DISCOS_SD[0]}"
-            PERFIL="CEIABD"
-            echoverde "Equipo NVME+SD (perfil $PERFIL, ZFS):"
-            echoverde "    EFI/swap/ / ext4  -> NVMe pequeño ($DISK_SMALL)"
-            echoverde "    /home (rpool ZFS) -> p4 del mismo NVMe"
-            echoverde "    /datos (tank ZFS) -> SD ($DISK_BIG)"
-        fi
+    NO_VALIDO="No se encontraron discos NVMe. Asegúrate de que el equipo tiene discos conectados."
+elif [ -z "${DISCOS_M2[1]:-}" ]; then
+    # Solo hay un NVMe → buscamos un SD como disco grande (perfil CEIABD)
+    if [ -z "${DISCOS_SD[0]:-}" ]; then
+        NO_VALIDO="No hay segundo disco SD (hay sólo un NVMe sin disco secundario)."
     else
         DISK_SMALL="/dev/${DISCOS_M2[0]}"
-        DISK_BIG="/dev/${DISCOS_M2[1]}"
-        PERFIL="DISTANCIA"
-        echoverde "Equipo 2×NVMe (perfil $PERFIL, ZFS):"
-        echoverde "    EFI/swap/ / ext4  -> NVMe pequeño ($DISK_SMALL)"
-        echoverde "    /home (rpool ZFS) -> NVMe grande  ($DISK_BIG)"
+        DISK_BIG="/dev/${DISCOS_SD[0]}"
+        PERFIL="CEIABD"
     fi
+else
+    DISK_SMALL="/dev/${DISCOS_M2[0]}"
+    DISK_BIG="/dev/${DISCOS_M2[1]}"
+    PERFIL="DISTANCIA"
+fi
+if [ -n "$PERFIL" ] && [[ "$DISK_SMALL" != *nvme* ]]; then
+    NO_VALIDO="Se esperaba un disco NVMe para el disco pequeño ($DISK_SMALL)."
+    PERFIL=""
 fi
 
-if [[ "$DISK_SMALL" != *nvme* ]]; then
-    echorojo "Error: se esperaba un disco NVMe para el disco pequeño"
-    exit 1
+# ─────────────── Aviso + segunda pregunta de modo ─
+# Último punto antes de borrar nada. Se avisa de lo que se va a hacer (o de que
+# no hay configuración válida) y se vuelve a preguntar el modo, como en
+# 0b-Github.sh: «I» o nada en ESPERA_MODO s → Instalación; «R» → modo RDP
+# (1b-ModoRDP.sh, sin tocar discos). Headless: vence la espera y se instala.
+# La tecla se lee de /dev/tty (el stdin del script es /dev/null); sin terminal
+# no se pregunta. La decisión queda en el log.
+_desc_disco() { lsblk -dno SIZE,MODEL "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'; }
+echo
+if [ -n "$PERFIL" ]; then
+    echoverde "Configuración de discos válida: perfil $PERFIL"
+    if [ "$PERFIL" = "CEIABD" ]; then
+        echorojo "  Se BORRARÁ TODO el contenido de:"
+        echorojo "    $DISK_SMALL ($(_desc_disco "$DISK_SMALL")) → EFI 1G + swap 16G + / ext4 100G + p4 ZFS rpool → /home"
+        echorojo "    $DISK_BIG ($(_desc_disco "$DISK_BIG")) → ZFS tank → /datos"
+    else
+        echorojo "  Se BORRARÁ TODO el contenido de:"
+        echorojo "    $DISK_SMALL ($(_desc_disco "$DISK_SMALL")) → EFI 1G + swap 16G + / ext4 (resto)"
+        echorojo "    $DISK_BIG ($(_desc_disco "$DISK_BIG")) → ZFS rpool → /home"
+    fi
+else
+    echorojo "No hay una configuración de discos válida para instalar:"
+    echorojo "  $NO_VALIDO"
+    echoamarillo "  Si sigues con «Instalación», el script se detendrá sin tocar los discos."
+fi
+
+ESPERA_MODO=30
+MODO="Instalacion"
+if [ -r /dev/tty ] && [ -w /dev/tty ] && ( : </dev/tty ) 2>/dev/null; then
+    exec 3<>/dev/tty
+    # Descarta teclas pulsadas antes (p. ej. en la primera pregunta) para que
+    # no contesten solas a esta.
+    while read -rsn1 -t 0.05 _basura <&3; do :; done
+    printf '\n  ┌─────────────────────────────────────────────┐\n' >&3
+    printf   '  │  SEGUNDA CONFIRMACIÓN — elige modo:         │\n' >&3
+    printf   '  │    [I] Instalación  (por defecto)           │\n' >&3
+    printf   '  │    [R] RDP          (cliente ligero)        │\n' >&3
+    printf   '  └─────────────────────────────────────────────┘\n' >&3
+    for (( seg=ESPERA_MODO; seg>0; seg-- )); do
+        printf '\r  Pulsa I o R — Instalación en %2d s... ' "$seg" >&3
+        TECLA=""
+        read -rsn1 -t 1 TECLA <&3 || true
+        case "$TECLA" in
+            [Ii]) break ;;
+            [Rr]) MODO="RDP"; break ;;
+        esac
+    done
+    printf '\n\n' >&3
+    exec 3>&-
+    # Confirmación visible de la tecla pulsada (solo I/R salen del bucle antes
+    # de tiempo, así que TECLA solo vale I/R si se pulsó una de ellas).
+    case "$TECLA" in
+        [Rr]) echo "  Pulsado R -> Entrando en modo RDP" ;;
+        [Ii]) echo "  Pulsado I -> Procediendo a instalar" ;;
+    esac
+    echoverde "Modo elegido (2ª pregunta): ${MODO}$([ "$seg" -eq 0 ] && echo ' (por defecto, sin respuesta)')"
+else
+    echoamarillo "Sin terminal para la 2ª pregunta: modo ${MODO}."
+fi
+
+if [ "$MODO" = "RDP" ]; then
+    # Parte rápida (1b: Remmina) y después el resto (1c: SSH, desinstalar).
+    # De cada uno: copia del repo (comun.sh), la de esta carpeta o la de la ISO.
+    _busca() {   # $1 = ruta de comun.sh (puede ir vacía), $2 = nombre del fichero
+        local _s
+        for _s in "$1" "$_DIR/$2" "/iac-iesmhp/$2"; do
+            if [ -n "$_s" ] && [ -f "$_s" ]; then echo "$_s"; return 0; fi
+        done
+        return 1
+    }
+    SCRIPT_RDP="$(_busca "${SCRIPT_MODORDP:-}" 1b-ModoRDP.sh || true)"
+    SCRIPT_RDP_RESTO="$(_busca "${SCRIPT_MODORDP_RESTO:-}" 1c-ModoRDPresto.sh || true)"
+    if [ -z "$SCRIPT_RDP" ]; then
+        echorojo "No se encuentra 1b-ModoRDP.sh (ni en el repo ni en la ISO). Detenemos."
+        sleep 1000 && exit 1
+    fi
+    echoverde "Modo RDP: no se toca ningún disco. Lanzando $SCRIPT_RDP"
+    _rc=0
+    bash "$SCRIPT_RDP" </dev/null || _rc=$?
+    if [ -n "$SCRIPT_RDP_RESTO" ]; then
+        echoverde "Resto del modo RDP: $SCRIPT_RDP_RESTO"
+        bash "$SCRIPT_RDP_RESTO" </dev/null || echoamarillo "1c-ModoRDPresto.sh terminó con error."
+    else
+        echoamarillo "No se encuentra 1c-ModoRDPresto.sh: sin SSH ni desinstalación."
+    fi
+    exit "$_rc"
+fi
+
+if [ -z "$PERFIL" ]; then
+    echorojo "$NO_VALIDO Detenemos."
+    sleep 1000 && exit 1
 fi
 
 # ─────────────── Limpiar LVM si existe ─

@@ -3,13 +3,28 @@
 #  0b-Github.sh
 #  Script de personalización embebido en la ISO.
 #  Se ejecuta como early-command desde el entorno live de Ubuntu.
-#  Clona el repositorio IAC-IESMHP y lanza 1-SetupLiveCD.sh.
+#  LO PRIMERO pregunta el modo (sin esperar a red ni a GitHub):
+#    I / nada → Instalación: red, hora, git, SSH del Live, clona el repo y
+#               lanza 1-SetupLiveCD.sh.
+#    R        → RDP: lanza YA la copia de la ISO de 1b-ModoRDP.sh (configura
+#               Remmina, lo lanza y bloquea la administración); después red,
+#               hora y clonado, y lanza 1c-ModoRDPresto.sh (del repo
+#               actualizado o, si no se pudo clonar, el de la ISO).
 # =============================================================================
 set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.0-20260925"
+VERSIONSCRIPT="1.5-20261201-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO)
+
+# Segundos que se espera la elección de modo antes de seguir con «Instalación».
+ESPERA_MODO=30
+# Copia de 1b-ModoRDP.sh (con comun.sh y Autorizados.txt) que 0a-CreaISO.sh mete
+# en la ISO. El modo RDP usa la del repo si se pudo clonar; si no, esta.
+RDP_EMBEBIDO="/iac-iesmhp/1b-ModoRDP.sh"
+RDP_RESTO_EMBEBIDO="/iac-iesmhp/1c-ModoRDPresto.sh"
+RDP_RAPIDO_PENDIENTE=0   # 1 = la ISO no traía 1b: se lanza el del repo tras clonar
+REPO_OK=1          # 0 = no se pudo clonar/actualizar el repo (solo tolerado en RDP)
 
 # ── BLOQUE DE ARRANQUE (única duplicación inevitable del proyecto) ───────────
 # 0b-Github.sh corre en el Live CD ANTES de clonar el repo, así que todavía no
@@ -45,6 +60,98 @@ log "=== 0b-Github.sh (vs$VERSIONSCRIPT) iniciado: $(date) ==="
 log "REPO=$REPO  GITREPO=$GITREPO  DESTDIR=$DESTDIR"
 log "Kernel: $(uname -r)  CPU: $(nproc) cores  RAM: $(free -h | awk '/^Mem:/{print $2}')"
 
+# ─────────────── Modo por defecto según la IP ──
+# Si la tarjeta tiene una IP DINÁMICA (DHCP) en 10.0.33.0/24, es un equipo del
+# AulaESO (clientes ligeros por RDP): el modo por defecto es RDP. Con
+# cualquier otra IP, IP fija o sin IP: Instalación. Se esperan como mucho ESPERA_IP s a que el DHCP dé IP, y se deja
+# de esperar en cuanto hay alguna IPv4 global (aunque sea de otra red).
+# RED_RDP_DEFECTO debe coincidir con RED_ESO de comun.sh (aquí aún no se puede
+# cargar: el repo no está clonado).
+RED_RDP_DEFECTO="10.0.33"
+ESPERA_IP=10
+MODO_DEFECTO="Instalacion"
+IP_DHCP=""
+for (( i=0; i<ESPERA_IP; i++ )); do
+    # «dynamic» = dirección con tiempo de concesión (DHCP); las fijas no salen.
+    IP_DHCP="$(ip -4 -o addr show scope global dynamic 2>/dev/null \
+               | awk '{split($4,a,"/"); print a[1]}' \
+               | grep -m1 "^${RED_RDP_DEFECTO//./\\.}\\." || true)"
+    [[ -n "$IP_DHCP" ]] && break
+    ip -4 -o addr show scope global 2>/dev/null | grep -q . && break
+    sleep 1
+done
+if [[ -n "$IP_DHCP" ]]; then
+    MODO_DEFECTO="RDP"
+    log "AulaESO: por defecto RDP (IP dinámica ${IP_DHCP} en ${RED_RDP_DEFECTO}.0/24)"
+else
+    log "Sin IP dinámica en ${RED_RDP_DEFECTO}.0/24 ($(ip -4 -o addr show scope global 2>/dev/null | awk '{printf "%s ", $4}')) → modo por defecto: Instalación"
+fi
+
+# ─────────────── Elección de modo ──────
+# «I» → Instalación: la cadena normal (1-SetupLiveCD.sh).
+# «R» → RDP: el Live queda como cliente ligero (1b-ModoRDP.sh), sin tocar discos.
+# Sin tecla en ESPERA_MODO s → MODO_DEFECTO (ver arriba). Headless: vence la
+# espera y se aplica el modo por defecto. Sin terminal (/dev/tty no se puede
+# abrir) no se pregunta: modo por defecto directamente.
+# Se lee de /dev/tty porque el stdin de este script es /dev/null (bug 2026-09-25);
+# la cuenta atrás va solo a la terminal, la decisión queda en el log.
+MODO="$MODO_DEFECTO"
+if [[ "$MODO_DEFECTO" == "RDP" ]]; then
+    TXT_DEFECTO="RDP"
+    LINEA_AULA='  │  AulaESO: por defecto RDP                   │\n'
+    LINEA_I='  │    [I] Instalación                          │\n'
+    LINEA_R='  │    [R] RDP          (por defecto)           │\n'
+else
+    TXT_DEFECTO="Instalación"
+    LINEA_AULA=""
+    LINEA_I='  │    [I] Instalación  (por defecto)           │\n'
+    LINEA_R='  │    [R] RDP          (cliente ligero)        │\n'
+fi
+if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
+    exec 3<>/dev/tty
+    printf '\n  ┌─────────────────────────────────────────────┐\n' >&3
+    printf   '  │  Elige modo:                                │\n' >&3
+    [[ -n "$LINEA_AULA" ]] && printf "$LINEA_AULA" >&3
+    printf   "$LINEA_I" >&3
+    printf   "$LINEA_R" >&3
+    printf   '  └─────────────────────────────────────────────┘\n' >&3
+    for (( seg=ESPERA_MODO; seg>0; seg-- )); do
+        printf '\r  Pulsa I o R — %s en %2d s... ' "$TXT_DEFECTO" "$seg" >&3
+        TECLA=""
+        read -rsn1 -t 1 TECLA <&3 || true
+        case "$TECLA" in
+            [Ii]) MODO="Instalacion"; break ;;
+            [Rr]) MODO="RDP"; break ;;
+        esac
+    done
+    printf '\n\n' >&3
+    exec 3>&-
+    # Confirmación visible de la tecla pulsada (solo I/R salen del bucle antes
+    # de tiempo, así que TECLA solo vale I/R si se pulsó una de ellas).
+    case "$TECLA" in
+        [Rr]) echo "  Pulsado R -> Entrando en modo RDP" ;;
+        [Ii]) echo "  Pulsado I -> Procediendo a instalar" ;;
+    esac
+    log "Modo elegido: ${MODO}$([[ $seg -eq 0 ]] && echo ' (por defecto, sin respuesta)')"
+else
+    log "Sin terminal para preguntar: modo por defecto ${MODO}."
+fi
+
+# ─────────────── Modo RDP: parte rápida YA ─────
+# Remmina viene en el Live: la copia de 1b-ModoRDP.sh de la ISO lo configura,
+# lo lanza y bloquea la administración sin esperar a la red ni a GitHub. Lo
+# lento (SSH, desinstalar…) lo hace al final 1c-ModoRDPresto.sh.
+if [[ "$MODO" == "RDP" ]]; then
+    if [[ -f "$RDP_EMBEBIDO" ]]; then
+        log "Configurando y lanzando Remmina (${RDP_EMBEBIDO})..."
+        bash "$RDP_EMBEBIDO" </dev/null || warn "1b-ModoRDP.sh terminó con error ($?)."
+        log "Remmina listo. Ahora el resto (red, GitHub, SSH, desinstalar)…"
+    else
+        warn "La ISO no trae ${RDP_EMBEBIDO}: se usará el del repo tras clonarlo."
+        RDP_RAPIDO_PENDIENTE=1
+    fi
+fi
+
 # ─────────────── Red: esperar DHCP ─────
 log "Comprobando conectividad..."
 for i in $(seq 1 12); do
@@ -55,7 +162,12 @@ for i in $(seq 1 12); do
     warn "Sin red, reintento ${i}/12..."
     sleep 5
 done
-ping -c1 -W2 github.com &>/dev/null || err "No hay conexión a Internet. Abortando."
+if ! ping -c1 -W2 github.com &>/dev/null; then
+    # Modo RDP: no hace falta GitHub; se usa la copia de 1b-ModoRDP.sh de la ISO.
+    [[ "$MODO" == "RDP" ]] || err "No hay conexión a Internet. Abortando."
+    warn "Sin acceso a GitHub: modo RDP con la copia embebida en la ISO (${RDP_EMBEBIDO})."
+    REPO_OK=0
+fi
 
 # ─────────────── Hora correcta (zona + NTP) ─────
 # En el Live CD (sobre todo en VMware con host Windows) el reloj suele aparecer
@@ -124,24 +236,52 @@ log "update-initramfs enmascarado (no-op en entorno live)."
 
 log "Desactivamos actualización de man-db"
 rm -f /var/lib/man-db/auto-update
-log "Actualizando lista de paquetes..."
-# </dev/null: con stdin = terminal y stdout = tee, apt-get puede quedar
-# DETENIDO (estado 'T') al restaurar el tty tras dpkg (bug 2026-09-25).
-DEBIAN_FRONTEND=noninteractive apt-get update -q </dev/null
-log "Asegurando que git está instalado..."
-DEBIAN_FRONTEND=noninteractive apt-get install git -y </dev/null
-log "git instalado: $(git --version 2>/dev/null || echo 'no encontrado')"
+# Ejecuta un paso de preparación del repo. En Instalación un fallo aborta
+# (set -e, como siempre); en RDP solo avisa y se pasa a la copia de la ISO.
+paso_repo() {
+    if [[ "$MODO" == "RDP" ]]; then
+        "$@" || { warn "Falló: $* — se usará la copia de la ISO."; REPO_OK=0; }
+    else
+        "$@"
+    fi
+}
 
+if [[ $REPO_OK -eq 1 ]]; then
+    log "Actualizando lista de paquetes..."
+    # </dev/null: con stdin = terminal y stdout = tee, apt-get puede quedar
+    # DETENIDO (estado 'T') al restaurar el tty tras dpkg (bug 2026-09-25).
+    paso_repo env DEBIAN_FRONTEND=noninteractive apt-get update -q </dev/null
+fi
+if [[ $REPO_OK -eq 1 ]]; then
+    log "Asegurando que git está instalado..."
+    paso_repo env DEBIAN_FRONTEND=noninteractive apt-get install git -y </dev/null
+    log "git instalado: $(git --version 2>/dev/null || echo 'no encontrado')"
+fi
+
+# ─────────────── SSH del Live (solo Instalación) ───
+# Acceso remoto para diagnosticar la instalación (antes lo hacía
+# iac-iesmhp-run.sh ANTES de preguntar el modo, y retrasaba la pregunta). En
+# RDP no: la contraseña del usuario es aleatoria y el SSH lo pone 1c (root con clave).
+if [[ "$MODO" == "Instalacion" ]]; then
+    log "Instalando openssh-server en el Live..."
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y -q openssh-server </dev/null \
+        || warn "No se pudo instalar openssh-server."
+    echo "ubuntu:ubuntu" | chpasswd || warn "No se pudo poner la contraseña a ubuntu."
+    IP_LIVE="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+    log "SSH: ssh ubuntu@${IP_LIVE:-<sin IP>}  (contraseña: ubuntu)"
+fi
 
 # ─────────────── Clonar repo ───────────
-if [[ -d "${DESTDIR}/.git" ]]; then
-    warn "El repositorio ya existe en ${DESTDIR}. Actualizando..."
-    git -C "${DESTDIR}" pull --ff-only
-    log "Repo actualizado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
-else
-    log "Clonando ${GITREPO} → ${DESTDIR} ..."
-    git clone "${GITREPO}" "${DESTDIR}"
-    log "Repo clonado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
+if [[ $REPO_OK -eq 1 ]]; then
+    if [[ -d "${DESTDIR}/.git" ]]; then
+        warn "El repositorio ya existe en ${DESTDIR}. Actualizando..."
+        paso_repo git -C "${DESTDIR}" pull --ff-only
+        log "Repo actualizado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
+    else
+        log "Clonando ${GITREPO} → ${DESTDIR} ..."
+        paso_repo git clone "${GITREPO}" "${DESTDIR}"
+        log "Repo clonado: $(git -C "${DESTDIR}" log -1 --oneline 2>/dev/null || echo 'sin commits')"
+    fi
 fi
 
 # ─────────────── Cargar variables comunes ──
@@ -154,11 +294,32 @@ if [[ -f "$COMUN" ]]; then
     # shellcheck disable=SC1090
     source "$COMUN"
     SCRIPT_INSTALL="$SCRIPT_LIVECD"
-    log "comun.sh cargado — SCRIPT_INSTALL=$SCRIPT_INSTALL"
+    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${SCRIPT_MODORDP_RESTO:-$(dirname "$SCRIPT_LIVECD")/1c-ModoRDPresto.sh}"
+    log "comun.sh cargado — modo $MODO — SCRIPT_INSTALL=$SCRIPT_INSTALL"
 else
     # Fallback si comun.sh no estuviera (repo antiguo): ruta directa.
     SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1-SetupLiveCD.sh"
+    [[ "$MODO" == "RDP" ]] && SCRIPT_INSTALL="${DESTDIR}/Ubuntu/ISO/${VERSIONUBUNTU:-26.04}/1c-ModoRDPresto.sh"
     warn "comun.sh no encontrado en $COMUN — usando ruta directa $SCRIPT_INSTALL"
+fi
+
+# Modo RDP: si la ISO no traía 1b, la parte rápida se hace ahora con la del repo.
+if [[ "$MODO" == "RDP" && $RDP_RAPIDO_PENDIENTE -eq 1 ]]; then
+    RDP_RAPIDO_REPO="$(dirname "$SCRIPT_INSTALL")/1b-ModoRDP.sh"
+    if [[ $REPO_OK -eq 1 && -f "$RDP_RAPIDO_REPO" ]]; then
+        log "Configurando y lanzando Remmina (${RDP_RAPIDO_REPO})..."
+        bash "$RDP_RAPIDO_REPO" </dev/null || warn "1b-ModoRDP.sh terminó con error."
+    else
+        warn "No hay 1b-ModoRDP.sh ni en la ISO ni en el repo: Remmina sin configurar."
+    fi
+fi
+
+# Modo RDP sin repo (sin GitHub o clonado fallido) o con un repo que aún no
+# trae 1c-ModoRDPresto.sh: se usa la copia que 0a-CreaISO.sh mete en la ISO.
+if [[ "$MODO" == "RDP" ]] && { [[ $REPO_OK -eq 0 ]] || [[ ! -f "$SCRIPT_INSTALL" ]]; }; then
+    [[ -f "$RDP_RESTO_EMBEBIDO" ]] || err "No hay 1c-ModoRDPresto.sh ni en el repo ni en la ISO (${RDP_RESTO_EMBEBIDO})."
+    SCRIPT_INSTALL="$RDP_RESTO_EMBEBIDO"
+    warn "Resto del modo RDP con la copia de la ISO: $SCRIPT_INSTALL"
 fi
 
 # ─────────────── Verificar script ──────
