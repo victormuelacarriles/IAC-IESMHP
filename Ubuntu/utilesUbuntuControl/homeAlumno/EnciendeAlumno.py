@@ -8,7 +8,7 @@ import getpass
 import ipaddress
 from ldap3 import Server, Connection, ALL, NTLM
 
-VERSION="2026.10.20 12:30"  # Encendido de aula: una línea por usuario del equipo "WoL EQ (IP)[MAC]->BCAST -> [id] Nombre"
+VERSION="2026.12.08 12:00"  # Profesor: si no enciende el aula entera, puede encender equipos concretos (lista numerada, [n] termina)
 
 # --- CONFIGURACIÓN ---   (ver al final del fichero explicaciones)
 # Matriz de datos: [Usuario, NombreEquipo, IP, MAC]
@@ -144,6 +144,33 @@ def elegir_equipo(filas):
             return filas[int(opcion) - 1]
         print("[!] Opción no válida.")
 
+def equipos_del_aula(ip_equipo, mac_excluida=None):
+    """
+    Devuelve los equipos de DATOS_USUARIOS (alumnos y profesores) que están en
+    la misma red (IP/PREFIJO_RED_WOL) que ip_equipo, como lista de grupos de
+    filas: un grupo por MAC (un equipo puede tener varios usuarios). Orden: por
+    nombre de equipo. mac_excluida (opcional) se deja fuera.
+    """
+    red = ipaddress.ip_network(f"{ip_equipo}/{PREFIJO_RED_WOL}", strict=False)
+    excluida = mac_excluida.lower().replace("-", ":") if mac_excluida else None
+    equipos = {}
+    for fila in DATOS_USUARIOS:
+        mac = fila[3].lower().replace("-", ":")
+        if mac != excluida and ipaddress.ip_address(fila[2]) in red:
+            equipos.setdefault(mac, []).append(fila)
+    return sorted(equipos.values(), key=lambda filas: filas[0][1])
+
+def encender_grupo(filas):
+    """Envía WoL a un equipo (grupo de filas con la misma MAC) y muestra una
+    línea por cada usuario asociado a ese equipo."""
+    equipo, ip, mac = filas[0][1], filas[0][2], filas[0][3]
+    try:
+        broadcast = enviar_wol(mac, ip)
+        for fila in filas:
+            print(f"WoL {equipo} ({ip})[{mac}]->{broadcast} -> [{fila[0]}] {fila[4]}")
+    except Exception as e:
+        print(f"    [X] Error enviando WoL a {equipo}: {e}")
+
 def encender_aula(ip_equipo, mac_excluida):
     """
     Envía WoL a todos los equipos de DATOS_USUARIOS (alumnos y profesores) que
@@ -152,23 +179,34 @@ def encender_aula(ip_equipo, mac_excluida):
     se muestra una línea por cada usuario asociado a ese equipo.
     """
     red = ipaddress.ip_network(f"{ip_equipo}/{PREFIJO_RED_WOL}", strict=False)
-    excluida = mac_excluida.lower().replace("-", ":")
-    # Agrupar filas por MAC (conservando el orden de DATOS_USUARIOS)
-    equipos = {}
-    for fila in DATOS_USUARIOS:
-        mac = fila[3].lower().replace("-", ":")
-        if mac != excluida and ipaddress.ip_address(fila[2]) in red:
-            equipos.setdefault(mac, []).append(fila)
     print(f"[...] Encendiendo los equipos del aula {red}...")
-    for filas in equipos.values():
-        equipo, ip, mac = filas[0][1], filas[0][2], filas[0][3]
-        try:
-            broadcast = enviar_wol(mac, ip)
-            for fila in filas:
-                print(f"WoL {equipo} ({ip})[{mac}]->{broadcast} -> [{fila[0]}] {fila[4]}")
-        except Exception as e:
-            print(f"    [X] Error enviando WoL a {equipo}: {e}")
+    for filas in equipos_del_aula(ip_equipo, mac_excluida):
+        encender_grupo(filas)
     print("[OK] Señales WoL enviadas a los equipos del aula.")
+
+def encender_equipos_sueltos(ip_equipo, nombre_equipo):
+    """
+    Profesor: enciende equipos concretos del aula de nombre_equipo (misma red).
+    Lista los equipos numerados y pide un número; [n] (o Intro) termina.
+    Tras encender uno, vuelve a mostrar la lista y pregunta por otro.
+    """
+    aula = nombre_equipo.rsplit("-", 1)[0]   # IABD-16 -> IABD
+    equipos = equipos_del_aula(ip_equipo)
+    if not equipos:
+        return
+    while True:
+        print(f"\nEquipos del aula {aula}:")
+        for i, filas in enumerate(equipos, 1):
+            usuarios = ", ".join(f"[{f[0]}] {f[4].strip()}" for f in filas)
+            print(f"  {i:2d}) {filas[0][1]} ({filas[0][2]}) -> {usuarios}")
+        opcion = input(f"¿Desea encender un equipo concreto del aula {aula}? "
+                       f"Escriba su número (1-{len(equipos)}) o n: [n] ").strip().lower()
+        if opcion in ("", "n"):
+            return
+        if opcion.isdigit() and 1 <= int(opcion) <= len(equipos):
+            encender_grupo(equipos[int(opcion) - 1])
+        else:
+            print("[!] Opción no válida.")
 
 def hacer_ping(ip):
     """
@@ -271,6 +309,8 @@ def main():
         respuesta = input(f"¿Desea encender todos los equipos del aula de {nombre_equipo}? (s/n): [n] ").strip().lower()
         if respuesta == 's':
             encender_aula(ip_equipo, mac_equipo)
+        else:
+            encender_equipos_sueltos(ip_equipo, nombre_equipo)
 
     if ya_encendido:
         return
