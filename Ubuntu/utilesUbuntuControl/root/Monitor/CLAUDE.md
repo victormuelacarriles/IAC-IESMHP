@@ -71,8 +71,14 @@ Datos (en la VM, **fuera del repo**):
 └── tmp/
 ```
 
-Logs: `/var/log/IAC-IESMHP/Monitor/{recoge,purga,ConfiguraMonitor}.log` (logrotate
-semanal, 12 copias) y `journalctl -u 'iac-monitor-*'`.
+Logs: `/var/log/IAC-IESMHP/Monitor/{recoge,purga,ConfiguraMonitor}.log` (`2750
+root:iac-monitor`, logrotate semanal, 12 copias) y `journalctl -u 'iac-monitor-*'`
+(este necesita root o los grupos `adm`/`systemd-journal`).
+
+**Quién puede leer datos, Excel y logs**: root y los miembros del grupo `iac-monitor`.
+`ConfiguraMonitor.sh --usuario X` **añade** a X (no quita a los que ya están); hay que
+lanzarlo una vez por usuario, o usar `sudo gpasswd -a X iac-monitor`. Quitar a alguien:
+`sudo gpasswd -d X iac-monitor`. Ver quién está: `getent group iac-monitor`.
 
 ---
 

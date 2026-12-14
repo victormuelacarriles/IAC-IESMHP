@@ -28,6 +28,12 @@ find "$MON_DATOS" -type f -exec chmod 0640 {} +
 chmod 0750 "$MON_DATOS/tmp"
 echo "Datos: $MON_DATOS ($(stat -c '%A %U:%G' "$MON_DATOS"))"
 
+# Logs del monitor: legibles por el grupo (setgid: los .log nuevos heredan el grupo)
+chown root:"$MON_GRUPO" "$MON_LOGS"
+chmod 2750 "$MON_LOGS"
+find "$MON_LOGS" -maxdepth 1 -type f -name '*.log*' -exec chown root:"$MON_GRUPO" {} + -exec chmod 0640 {} +
+echo "Logs:  $MON_LOGS ($(stat -c '%A %U:%G' "$MON_LOGS"))"
+
 mkdir -p "$(dirname "$MON_CONF")"
 if [[ -e "$MON_CONF" ]]; then
     echo "Ajustes locales: $MON_CONF ya existe (no se toca)."
