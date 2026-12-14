@@ -60,6 +60,7 @@ Para ver qué exporta un servidor: `showmount -e 10.0.72.253`.
 
 | Fichero | Qué es |
 |---------|--------|
+| `GeneraISOsYCabina.sh` | **Todo en un comando (2026-12-14)**: automatiza los pasos 1-3c de la receta de abajo — ISO IESMHP completa, volcado a la cabina NFS y ISO de red — con las mismas protecciones. Ver sección propia. |
 | `Pasos ISO + arranque por red + Ventoy (desde SMRD-18).md` | **Receta completa y probada (2026-12-01)**: generar la ISO IESMHP, volcarla a la cabina SMRV con `rsync` protegido, crear `usb-nfs` desde la propia ISO (`xorriso -extract`, sin montar el NFS), generar la ISO de red, probar en VM (**Bridged, no NAT**) y llevarla en USB (Rufus DD o **Ventoy**, este último sin probar). **Empezar por aquí.** |
 | `grub-nfs-live.sh` | **Opción A.** Script que reconfigura GRUB del equipo para arrancar el Live por NFS. Con `--restaurar` lo deshace. |
 | `Pasos para conectar desde Win a Linux el script.txt` | Chuleta para copiar `grub-nfs-live.sh` por SSH (desde PowerShell o desde Linux) a un equipo y ejecutarlo como root. |
@@ -69,6 +70,37 @@ Para ver qué exporta un servidor: `showmount -e 10.0.72.253`.
 | `MInt vs Ubuntu (desde casa).mp4` | Vídeo (32 MB) de demostración del arranque Mint vs Ubuntu. No es código. |
 
 ---
+
+## `GeneraISOsYCabina.sh` — ISO completa + cabina + ISO de red (2026-12-14)
+
+Automatiza la receta del 2026-12-01 (pasos 1, 2, 3a, 3b y 3c). Como root, desde el
+equipo de desarrollo (SMRD-18):
+
+```bash
+cd /home/vmuela/CopiaGitHub/IAC-IESMHP/Ubuntu/ISO/26.04/utiles/ArranquePorNFS
+sudo ./GeneraISOsYCabina.sh              # todo
+sudo ./GeneraISOsYCabina.sh --sin-iso    # reusa ~/Descargas/mi-ubuntu.iso
+sudo ./GeneraISOsYCabina.sh --sin-cabina # solo las dos ISOs, sin tocar la cabina
+sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsYCabina.sh  # otra cabina
+```
+
+- **0.** Comprueba dependencias y que el repo **no tenga cambios sin subir** a
+  GitHub (git en solo lectura, `safe.directory`); si los hay, para (salvo `--forzar`):
+  el Live clona GitHub al arrancar.
+- **1.** `0a-CreaISO.sh` con la ISO oficial más reciente de `~/Descargas`
+  (`ubuntu-26.04*-desktop-amd64.iso`) → `~/Descargas/mi-ubuntu.iso`.
+- **2.** Monta la ISO y la cabina (`vers=3`) en **temporales** y hace `rsync -a
+  --delete` **solo** si los dos montajes existen y la ISO tiene `casper/vmlinuz` y
+  `.disk/info` (protección del 2026-11-30). Muestra `.disk/info` antes y después.
+- **3.** Extrae `EFI/boot`, `.disk/info`, `vmlinuz` e `initrd` de la ISO a `~/usb-nfs`;
+  **conserva** el `grub.cfg` si existe (si no, crea el de la receta, `default=2`);
+  genera `~/Descargas/InstalacionDesdeRed-AAAAMMDD.iso` (si ya hay una de ese día,
+  añade `-HHMM`).
+- **4.** Comprueba que `vmlinuz`/`initrd` son idénticos (md5) en ISO de red, ISO
+  IESMHP y cabina, y que los `*.squashfs` tienen el mismo tamaño en la cabina.
+  Si algo difiere, sale con código 1.
+- `trap` que desmonta siempre; las ISOs y `~/usb-nfs` quedan a nombre del usuario
+  (no de root). Log: `/var/log/IAC-IESMHP/GeneraISOsYCabina.log`.
 
 ## Opción A — `grub-nfs-live.sh`
 
