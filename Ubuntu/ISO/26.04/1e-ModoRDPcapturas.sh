@@ -38,7 +38,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.3-20261214"   # 1.3: sin flash de verdad (1e-CapturaSinFlash.py reclama org.gnome.Screenshot; con gdbus daba AccessDenied y caía al portal); 1.1: captura sin flash por org.gnome.Shell.Screenshot (flash=false), portal de respaldo; 1.2: el Python del portal, en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.3-20261214"   # 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -127,26 +127,61 @@ PY_CAPTURA_FILE="$_DIR/1e-CapturaPortal.py"
 [[ -f "$PY_CAPTURA_FILE" ]] \
     || warn "No se encuentra 1e-CapturaPortal.py: sin respaldo por el portal (solo GNOME Shell)."
 
-# Captura SIN flash por el API interno de GNOME Shell (org.gnome.Shell.Screenshot,
-# parámetro flash=false). No usa el portal (no pide permiso) ni muestra el
-# destello que el alumno vería cada CAPTURAS_INTERVALO s.
-# v1.3: GNOME Shell (≥ 41; comprobado en 50.1) rechaza la llamada con
-# «AccessDenied: Screenshot is not allowed» si quien llama no tiene un nombre de
-# su lista blanca: por eso con gdbus siempre se caía al portal (destello).
-# 1e-CapturaSinFlash.py reclama antes el nombre org.gnome.Screenshot y luego
-# pide la captura. Si falla, devuelve 1 y se usa el portal.
-PY_SINFLASH_FILE="$_DIR/1e-CapturaSinFlash.py"
-[[ -f "$PY_SINFLASH_FILE" ]] || PY_SINFLASH_FILE="/iac-iesmhp/1e-CapturaSinFlash.py"
-[[ -f "$PY_SINFLASH_FILE" ]] \
-    || warn "No se encuentra 1e-CapturaSinFlash.py: las capturas irán por el portal (con destello)."
-AVISO_PORTAL=0   # para avisar en el log una sola vez de que se usa el portal
+# Captura SIN flash por la extensión de GNOME Shell «iac-captura@iesmhp.local».
+# v1.3: con gdbus directo a org.gnome.Shell.Screenshot GNOME 50 responde
+# «AccessDenied: Screenshot is not allowed» (ese API solo atiende a una lista
+# blanca de servicios del sistema), así que SIEMPRE se caía al portal (destello).
+# La extensión corre dentro del shell —donde Shell.Screenshot no tiene esa
+# restricción ni destella— y expone el método D-Bus Capturar(ruta). Se habilita
+# una vez (gnome-extensions enable) y se llama como el usuario del Live.
+EXT_UUID="iac-captura@iesmhp.local"
+EXT_DEST="org.gnome.Shell.Extensions.IACCaptura"
+EXT_PATH="/org/gnome/Shell/Extensions/IACCaptura"
+# Carpeta de la extensión (repo o copia de la ISO) para instalarla si no está.
+EXT_SRC="$_DIR/$EXT_UUID"
+[[ -d "$EXT_SRC" ]] || EXT_SRC="/iac-iesmhp/$EXT_UUID"
+EXT_USER_DIR="$(getent passwd "$USUARIO_LIVE" | cut -d: -f6)/.local/share/gnome-shell/extensions/$EXT_UUID"
+
+EXT_LISTA=0   # 1 = la extensión está exportada y lista
+asegura_extension() {
+    [[ $EXT_LISTA -eq 1 ]] && return 0
+    # ¿Ya responde? (la habilitó un arranque anterior)
+    if como_usuario gdbus introspect --session --dest "$EXT_DEST" \
+            --object-path "$EXT_PATH" >/dev/null 2>&1; then
+        EXT_LISTA=1; return 0
+    fi
+    # Instalar en el home del usuario si no está ni ahí ni en el sistema.
+    if [[ ! -d "$EXT_USER_DIR" && -d "$EXT_SRC" ]]; then
+        runuser -u "$USUARIO_LIVE" -- mkdir -p "$EXT_USER_DIR" 2>>"$LOG1E" || true
+        cp -a "$EXT_SRC/." "$EXT_USER_DIR/" 2>>"$LOG1E" || true
+        chown -R "$USUARIO_LIVE": "$EXT_USER_DIR" 2>>"$LOG1E" || true
+    fi
+    # No validar la versión del shell y habilitar (se carga en caliente en Wayland).
+    como_usuario gsettings set org.gnome.shell disable-extension-version-validation true 2>>"$LOG1E" || true
+    como_usuario gnome-extensions enable "$EXT_UUID" 2>>"$LOG1E" || true
+    # Dar un momento a que el shell la cargue y exporte el nombre.
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        if como_usuario gdbus introspect --session --dest "$EXT_DEST" \
+                --object-path "$EXT_PATH" >/dev/null 2>&1; then
+            EXT_LISTA=1
+            log "Extensión de captura sin flash activa ($EXT_UUID)."
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
 captura_shell_en() {
-    local destino="$1" tmp
-    [[ -f "$PY_SINFLASH_FILE" ]] || return 1
+    local destino="$1" tmp res
+    asegura_extension || return 1
     tmp="$(runuser -u "$USUARIO_LIVE" -- mktemp /tmp/iac-cap-XXXXXX.png 2>/dev/null)" || return 1
-    como_usuario python3 -I "$PY_SINFLASH_FILE" "$tmp" 2>>"$LOG1E" </dev/null \
-        || { rm -f "$tmp"; return 1; }
-    [[ -s "$tmp" ]] || { rm -f "$tmp"; return 1; }
+    res="$(como_usuario gdbus call --session --dest "$EXT_DEST" \
+        --object-path "$EXT_PATH" --method "${EXT_DEST}.Capturar" "$tmp" \
+        2>>"$LOG1E")" || { rm -f "$tmp"; EXT_LISTA=0; return 1; }
+    # Respuesta esperada: (true,)
+    [[ "$res" == "(true,)" && -s "$tmp" ]] || { rm -f "$tmp"; return 1; }
     mv -f "$tmp" "$destino" 2>/dev/null || { cp -f "$tmp" "$destino" && rm -f "$tmp"; }
     [[ -f "$destino" ]]
 }

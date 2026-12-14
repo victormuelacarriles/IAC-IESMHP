@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.8-20261214"       #Versión del script (1.8: embebe 1e-CapturaSinFlash.py; 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
+VERSIONSCRIPT="1.8-20261214"       #Versión del script (1.8: embebe la extensión GNOME iac-captura (captura sin destello); 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -37,7 +37,7 @@ RDP_USUARIO_SCRIPT="${SCRIPT_DIR}/1d-ModoRDPusuario.sh"
 RDP_CAPTURAS_SCRIPT="${SCRIPT_DIR}/1e-ModoRDPcapturas.sh"
 RDP_BIND_PY="${SCRIPT_DIR}/1d-BindAD.py"            # bind LDAP de 1d (código aparte)
 RDP_CAPTURAS_PY="${SCRIPT_DIR}/1e-CapturaPortal.py" # captura por el portal de 1e (código aparte)
-RDP_SINFLASH_PY="${SCRIPT_DIR}/1e-CapturaSinFlash.py" # captura sin destello de 1e (código aparte)
+RDP_EXT_CAPTURA="${SCRIPT_DIR}/iac-captura@iesmhp.local" # extensión GNOME Shell: captura sin destello (1e)
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
 MACS_CSV="$(cd "${SCRIPT_DIR}/../../.." && pwd)/macs.csv"   # fallback para el modo por defecto de 0b
@@ -356,7 +356,7 @@ customize_squashfs() {
     # sin esperar a la red) y, tras clonar, el 1c-ModoRDPresto.sh del repo; si no
     # hay GitHub o el clonado falla, usa esta copia de 1c. Ambos cargan comun.sh
     # de su misma carpeta; 1b toma de ahí Autorizados.txt (claves SSH de root).
-    log "Copiando 1b/1c/1d/1e-ModoRDP*.sh (+ .py) + comun.sh + Autorizados.txt + macs.csv a /iac-iesmhp/ del Live"
+    log "Copiando 1b/1c/1d/1e-ModoRDP*.sh (+ .py + extensión captura) + comun.sh + Autorizados.txt + macs.csv a /iac-iesmhp/ del Live"
     install -d -m 755 "${SQUASHFS_DIR}/iac-iesmhp"
     install -m 755 "${RDP_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1b-ModoRDP.sh"
     install -m 755 "${RDP_RESTO_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1c-ModoRDPresto.sh"
@@ -364,7 +364,20 @@ customize_squashfs() {
     install -m 755 "${RDP_CAPTURAS_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1e-ModoRDPcapturas.sh"
     install -m 644 "${RDP_BIND_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1d-BindAD.py"
     install -m 644 "${RDP_CAPTURAS_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-CapturaPortal.py"
-    install -m 644 "${RDP_SINFLASH_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-CapturaSinFlash.py"
+    # Extensión de captura sin destello: en el sistema del Live (para que esté ya
+    # en disco y 1e solo tenga que habilitarla) y en /iac-iesmhp/ (respaldo).
+    if [[ -d "${RDP_EXT_CAPTURA}" ]]; then
+        EXT_DST_SYS="${SQUASHFS_DIR}/usr/share/gnome-shell/extensions/iac-captura@iesmhp.local"
+        install -d -m 755 "${EXT_DST_SYS}"
+        install -m 644 "${RDP_EXT_CAPTURA}/metadata.json" "${EXT_DST_SYS}/metadata.json"
+        install -m 644 "${RDP_EXT_CAPTURA}/extension.js"   "${EXT_DST_SYS}/extension.js"
+        install -d -m 755 "${SQUASHFS_DIR}/iac-iesmhp/iac-captura@iesmhp.local"
+        install -m 644 "${RDP_EXT_CAPTURA}/metadata.json" "${SQUASHFS_DIR}/iac-iesmhp/iac-captura@iesmhp.local/metadata.json"
+        install -m 644 "${RDP_EXT_CAPTURA}/extension.js"   "${SQUASHFS_DIR}/iac-iesmhp/iac-captura@iesmhp.local/extension.js"
+        log "  Extensión de captura sin destello embebida (sistema + /iac-iesmhp/)."
+    else
+        warn "  Sin ${RDP_EXT_CAPTURA}: el modo RDP capturará por el portal (con destello)."
+    fi
     install -m 644 "${COMUN_SH}"   "${SQUASHFS_DIR}/iac-iesmhp/comun.sh"
     if [[ -f "${AUTORIZADOS_TXT}" ]]; then
         install -m 644 "${AUTORIZADOS_TXT}" "${SQUASHFS_DIR}/iac-iesmhp/Autorizados.txt"

@@ -1,0 +1,7 @@
+{
+  "uuid": "iac-captura@iesmhp.local",
+  "name": "IAC-IESMHP captura sin flash",
+  "description": "Uso interno del IES Miguel Herrero (modo RDP de examen). Expone un metodo D-Bus que captura la pantalla con la clase nativa Shell.Screenshot SIN destello, para que 1e-ModoRDPcapturas.sh registre la actividad sin molestar al alumno. Desde GNOME 41 el API org.gnome.Shell.Screenshot solo atiende a una lista blanca de servicios del sistema; una extension corre dentro del shell y no pasa por ese control.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51", "52"],
+  "session-modes": ["user"]
+}

@@ -200,21 +200,28 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   se van a guardar capturas de pantalla cada `CAPTURAS_INTERVALO` s». Sustituye
   al destello que antes mostraba cada captura (ver 1e).
 - **1e (v1.3, 2026-12-14) = registro de actividad del examen en el NAS** (la
-  captura sin destello está en `1e-CapturaSinFlash.py` y la del portal en
-  `1e-CapturaPortal.py`, ficheros aparte en la misma carpeta o `/iac-iesmhp/`):
+  captura sin destello la hace la **extensión GNOME Shell**
+  `iac-captura@iesmhp.local` y la del portal, de respaldo, `1e-CapturaPortal.py`;
+  ambas en la misma carpeta o `/iac-iesmhp/`):
   equipos del centro como cliente ligero para una prueba supervisada
   (`PruebaRapidosX3/Actividad`); guarda en el NAS una imagen de la pantalla
   cada `CAPTURAS_INTERVALO` s (30) **mientras hay una conexión RDP de Remmina
   abierta** (`ss … :3389`). Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
   (lo primero del trabajo de fondo), con `setsid`. (1) asegura `cifs-utils`
-  (ya en la ISO; si no, lo instala); (2) **captura SIN flash** (v1.3): por el
-  API interno `org.gnome.Shell.Screenshot` con `flash=false` (no muestra el
-  destello ni usa el portal). GNOME Shell (≥ 41; comprobado en 50.1) solo
-  atiende ese API a quien tenga en el bus un nombre de su lista blanca: con
-  `gdbus call` daba `AccessDenied: Screenshot is not allowed` y en la v1.1/1.2
-  **siempre** se caía al portal (destello). `1e-CapturaSinFlash.py` reclama
-  antes `org.gnome.Screenshot` (libre en el Live) y luego pide la captura.
-  Solo si ese método falla (queda en el log; aviso una vez) cae al
+  (ya en la ISO; si no, lo instala); (2) **captura SIN flash** (v1.3): el API interno
+  `org.gnome.Shell.Screenshot` solo atiende a una **lista blanca de emisores**
+  (en GNOME 50: `org.gnome.SettingsDaemon.MediaKeys` y el backend del portal,
+  ambos ocupados), así que desde fuera del shell da `AccessDenied: Screenshot is
+  not allowed` (comprobado en 50.1); reclamar un nombre no sirve. Por eso la
+  captura la hace una **extensión de GNOME Shell** (`iac-captura@iesmhp.local`),
+  que corre **dentro** del shell —donde `Shell.Screenshot` no tiene esa
+  restricción ni destella— y expone el método D-Bus `Capturar(ruta)`. 1e la
+  **instala** (en `/usr/share/gnome-shell/extensions/` ya desde el squashfs, o
+  en el home del usuario como respaldo) y la **habilita** una vez
+  (`gnome-extensions enable`, con `disable-extension-version-validation`; se
+  carga en caliente en Wayland), y luego la llama por D-Bus como el usuario del
+  Live. Solo si la extensión no está disponible (queda en el log; aviso una vez)
+  cae al
   **portal** `org.freedesktop.portal.Screenshot` no interactivo (que sí
   destella), para lo que sigue **preconcediendo el permiso de captura** en el
   almacén de permisos del usuario del Live (tabla `screenshot`); el aviso al
@@ -228,8 +235,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   NAS o el montaje fallan, reintenta cada minuto; nunca pregunta. Variables en
   `comun.sh` (`NAS_*`, `CAPTURAS_INTERVALO`, `FICHERO_CRED_MODORDP`). `cifs-utils`
   se incluye en la ISO (`0a-CreaISO.sh` v1.5). ⚠ **Por validar en el Live real**
-  (v1.3): que ya no haya destello; si lo hay, el log de 1e dirá «Captura sin
-  flash no disponible: <motivo>».
+  (v1.3): que la extensión se habilite y capture sin destello; si no, 1e cae al
+  portal (destello) y lo avisa en el log. La prueba local la bloqueó el control
+  de permisos (no se pudo capturar la sesión del propietario).
   - ⛔ **PENDIENTE DE RESOLVER — permisos de la carpeta del NAS** (2026-12-14):
     se quiere que la subcarpeta `<usuario>` solo sea accesible por el propio
     usuario, los administradores y los grupos `IESMHP\grupodepinformatica` y
