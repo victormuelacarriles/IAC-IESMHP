@@ -38,7 +38,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.0-20261214"
+VERSIONSCRIPT="1.2-20261214"   # 1.1: captura sin flash por org.gnome.Shell.Screenshot (flash=false), portal de respaldo; 1.2: el Python del portal, en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -119,47 +119,41 @@ concede_permiso_captura() {
 concede_permiso_captura && log "Permiso de captura concedido en el almacén de permisos." \
     || warn "No se pudo preconceder el permiso de captura (se reintenta antes de cada una)."
 
-# Script Python que captura por el portal (no interactivo). Code 0 = ok.
-PY_CAPTURA='
-import os, sys
-from gi.repository import Gio, GLib
-destino = sys.argv[1]
-bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-token = "iac%d" % os.getpid()
-ruta = "/org/freedesktop/portal/desktop/request/%s/%s" % (bus.get_unique_name()[1:].replace(".", "_"), token)
-bucle = GLib.MainLoop(); res = {}
-def respuesta(c, s, p, i, sg, pr):
-    res["r"], res["d"] = pr.unpack(); bucle.quit()
-bus.signal_subscribe("org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request",
-                     "Response", ruta, None, Gio.DBusSignalFlags.NO_MATCH_RULE, respuesta)
-bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch",
-              GLib.Variant("(s)", ("type=\x27signal\x27,interface=\x27org.freedesktop.portal.Request\x27,path=\x27%s\x27" % ruta,)),
-              None, Gio.DBusCallFlags.NONE, -1, None)
-bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-              "org.freedesktop.portal.Screenshot", "Screenshot",
-              GLib.Variant("(sa{sv})", ("", {"handle_token": GLib.Variant("s", token),
-                                             "interactive": GLib.Variant("b", False),
-                                             "modal": GLib.Variant("b", False)})),
-              GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, -1, None)
-def agotado():
-    try:
-        bus.call_sync("org.freedesktop.portal.Desktop", ruta, "org.freedesktop.portal.Request",
-                      "Close", None, None, Gio.DBusCallFlags.NONE, -1, None)
-    except GLib.Error: pass
-    res["r"] = 99; bucle.quit()
-GLib.timeout_add_seconds(8, agotado)
-bucle.run()
-r = res.get("r"); d = res.get("d") or {}
-if r == 0 and "uri" in d:
-    sys.stdout.write(d["uri"]); sys.exit(0)
-sys.stderr.write("portal respuesta=%s" % r); sys.exit(1)
-'
-# Hace una captura en $1 (ruta local). El portal la escribe en el home del
-# usuario del Live y devuelve su URI; se mueve a $1.
+# Captura por el portal (no interactivo): código aparte en 1e-CapturaPortal.py
+# (misma carpeta que este script, o la copia de la ISO en /iac-iesmhp/). Solo
+# se usa como respaldo del método sin flash (ver captura_shell_en).
+PY_CAPTURA_FILE="$_DIR/1e-CapturaPortal.py"
+[[ -f "$PY_CAPTURA_FILE" ]] || PY_CAPTURA_FILE="/iac-iesmhp/1e-CapturaPortal.py"
+[[ -f "$PY_CAPTURA_FILE" ]] \
+    || warn "No se encuentra 1e-CapturaPortal.py: sin respaldo por el portal (solo GNOME Shell)."
+
+# Captura SIN flash por el API interno de GNOME Shell (org.gnome.Shell.Screenshot,
+# parámetro flash=false). No usa el portal (no pide permiso) ni muestra el
+# destello que el alumno vería cada CAPTURAS_INTERVALO s. Si el shell no expone
+# el método (versiones que lo restringen), devuelve 1 y se usa el portal.
+captura_shell_en() {
+    local destino="$1" tmp res
+    tmp="$(runuser -u "$USUARIO_LIVE" -- mktemp /tmp/iac-cap-XXXXXX.png 2>/dev/null)" || return 1
+    res="$(como_usuario gdbus call --session \
+        --dest org.gnome.Shell.Screenshot \
+        --object-path /org/gnome/Shell/Screenshot \
+        --method org.gnome.Shell.Screenshot.Screenshot false false "$tmp" \
+        2>>"$LOG1E")" || { rm -f "$tmp"; return 1; }
+    # Respuesta esperada: (true, '/tmp/....png')
+    [[ "$res" == "(true,"* && -s "$tmp" ]] || { rm -f "$tmp"; return 1; }
+    mv -f "$tmp" "$destino" 2>/dev/null || { cp -f "$tmp" "$destino" && rm -f "$tmp"; }
+    [[ -f "$destino" ]]
+}
+
+# Hace una captura en $1 (ruta local). Primero sin flash (GNOME Shell); si no
+# está disponible, por el portal, que escribe en el home del usuario del Live y
+# devuelve su URI (ese sí muestra destello).
 captura_en() {
     local destino="$1" uri origen tmp
+    captura_shell_en "$destino" && return 0
+    [[ -f "$PY_CAPTURA_FILE" ]] || return 1
     concede_permiso_captura
-    tmp="$(como_usuario python3 -I -c "$PY_CAPTURA" x 2>>"$LOG1E")" || return 1
+    tmp="$(como_usuario python3 -I "$PY_CAPTURA_FILE" x 2>>"$LOG1E")" || return 1
     uri="$tmp"
     origen="${uri#file://}"; origen="$(python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.argv[1]))' "$origen")"
     [[ -f "$origen" ]] || { warn "El portal no dejó el fichero ($uri)."; return 1; }

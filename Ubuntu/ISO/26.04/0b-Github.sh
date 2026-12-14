@@ -18,7 +18,7 @@ set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.7-20261214-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO); 1.6: RDP pregunta el usuario (1d) a la vez que el resto; 1.7: 1e (capturas al NAS) tras clonar, antes de 1c
+VERSIONSCRIPT="1.8-20261214-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO); 1.6: RDP pregunta el usuario (1d) a la vez que el resto; 1.7: 1e (capturas al NAS) tras clonar, antes de 1c; 1.8: modo por defecto por MAC en macs.csv (no registrada → RDP), git ya en la ISO
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
@@ -66,31 +66,73 @@ log "=== 0b-Github.sh (vs$VERSIONSCRIPT) iniciado: $(date) ==="
 log "REPO=$REPO  GITREPO=$GITREPO  DESTDIR=$DESTDIR"
 log "Kernel: $(uname -r)  CPU: $(nproc) cores  RAM: $(free -h | awk '/^Mem:/{print $2}')"
 
-# ─────────────── Modo por defecto según la IP ──
-# Si la tarjeta tiene una IP DINÁMICA (DHCP) en 10.0.33.0/24, es un equipo del
-# AulaESO (clientes ligeros por RDP): el modo por defecto es RDP. Con
-# cualquier otra IP, IP fija o sin IP: Instalación. Se esperan como mucho ESPERA_IP s a que el DHCP dé IP, y se deja
-# de esperar en cuanto hay alguna IPv4 global (aunque sea de otra red).
-# RED_RDP_DEFECTO debe coincidir con RED_ESO de comun.sh (aquí aún no se puede
-# cargar: el repo no está clonado).
-RED_RDP_DEFECTO="10.0.33"
+# ─────────────── Modo por defecto según macs.csv ──
+# Antes de preguntar se mira si la MAC del equipo está en macs.csv (la ÚLTIMA
+# versión, descargada de GitHub: aquí el repo aún no está clonado):
+#   · MAC registrada en macs.csv  → equipo del proyecto  → por defecto INSTALACIÓN
+#   · MAC NO registrada           → equipo sin registrar → por defecto RDP
+#     (cliente ligero de examen; además RDP no toca los discos: por seguridad
+#      es también el modo por defecto si NO se puede comprobar la lista).
+# macs.csv: primero de GitHub (GITRAW); si no hay red, la copia que 0a mete en la
+# ISO (/iac-iesmhp/macs.csv, puede estar algo desfasada).
+GITRAW_ARRANQUE="https://raw.githubusercontent.com/${GITHUB_USER}/${REPO}/refs/heads/main"
+URL_MACS="${GITRAW_ARRANQUE}/macs.csv"
+MACS_EMBEBIDO="/iac-iesmhp/macs.csv"
 ESPERA_IP=10
-MODO_DEFECTO="Instalacion"
-IP_DHCP=""
+MODO_DEFECTO="RDP"     # por defecto RDP; pasa a Instalación solo si la MAC está en la lista
+
+# MACs físicas del equipo (minúsculas), sin loopback ni interfaces virtuales.
+mis_macs() {
+    local f ifz mac
+    for f in /sys/class/net/*/address; do
+        ifz="$(basename "$(dirname "$f")")"
+        [[ "$ifz" == "lo" ]] && continue
+        [[ -e "/sys/class/net/${ifz}/device" ]] || continue   # solo tarjetas físicas
+        mac="$(tr 'A-F' 'a-f' < "$f" 2>/dev/null || true)"
+        [[ "$mac" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ && "$mac" != "00:00:00:00:00:00" ]] && echo "$mac"
+    done
+}
+
+# Espera breve a tener IPv4 (para poder bajar macs.csv de GitHub).
 for (( i=0; i<ESPERA_IP; i++ )); do
-    # «dynamic» = dirección con tiempo de concesión (DHCP); las fijas no salen.
-    IP_DHCP="$(ip -4 -o addr show scope global dynamic 2>/dev/null \
-               | awk '{split($4,a,"/"); print a[1]}' \
-               | grep -m1 "^${RED_RDP_DEFECTO//./\\.}\\." || true)"
-    [[ -n "$IP_DHCP" ]] && break
     ip -4 -o addr show scope global 2>/dev/null | grep -q . && break
     sleep 1
 done
-if [[ -n "$IP_DHCP" ]]; then
-    MODO_DEFECTO="RDP"
-    log "AulaESO: por defecto RDP (IP dinámica ${IP_DHCP} en ${RED_RDP_DEFECTO}.0/24)"
+
+# Obtener macs.csv: GitHub (la última) → copia de la ISO.
+MACS_TMP="$(mktemp)"
+MACS_OK=0
+if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 20 -o "$MACS_TMP" "$URL_MACS" 2>/dev/null && [[ -s "$MACS_TMP" ]]; then
+    MACS_OK=1; log "macs.csv descargado de GitHub para decidir el modo por defecto."
+elif command -v wget >/dev/null 2>&1 && wget -q --timeout=20 -O "$MACS_TMP" "$URL_MACS" 2>/dev/null && [[ -s "$MACS_TMP" ]]; then
+    MACS_OK=1; log "macs.csv descargado de GitHub (wget) para decidir el modo por defecto."
+elif [[ -s "$MACS_EMBEBIDO" ]]; then
+    cp -f "$MACS_EMBEBIDO" "$MACS_TMP"; MACS_OK=1
+    warn "No se pudo bajar macs.csv de GitHub; uso la copia de la ISO (${MACS_EMBEBIDO}, puede estar desfasada)."
 else
-    log "Sin IP dinámica en ${RED_RDP_DEFECTO}.0/24 ($(ip -4 -o addr show scope global 2>/dev/null | awk '{printf "%s ", $4}')) → modo por defecto: Instalación"
+    warn "No hay macs.csv (ni GitHub ni ISO): no se puede comprobar la MAC → por defecto RDP."
+fi
+
+MAC_EN_CSV=0
+MIS_MACS="$(mis_macs | paste -sd' ' - || true)"
+if [[ $MACS_OK -eq 1 ]]; then
+    # Primer campo (MAC), en minúsculas, de las filas no comentadas.
+    mapfile -t MACS_REG < <(grep -vE '^[[:space:]]*#' "$MACS_TMP" 2>/dev/null \
+        | awk -F',' '{gsub(/[[:space:]]/,"",$1); if ($1!="" && tolower($1)!="mac") print tolower($1)}' || true)
+    for m in $MIS_MACS; do
+        for r in "${MACS_REG[@]:-}"; do
+            [[ -n "$r" && "$m" == "$r" ]] && { MAC_EN_CSV=1; MAC_HALLADA="$m"; break 2; }
+        done
+    done
+fi
+rm -f "$MACS_TMP"
+
+if [[ $MAC_EN_CSV -eq 1 ]]; then
+    MODO_DEFECTO="Instalacion"
+    log "MAC ${MAC_HALLADA} registrada en macs.csv → modo por defecto: Instalación."
+else
+    MODO_DEFECTO="RDP"
+    log "MAC del equipo (${MIS_MACS:-ninguna}) NO está en macs.csv → modo por defecto: RDP."
 fi
 
 # ─────────────── Elección de modo ──────
@@ -104,7 +146,7 @@ fi
 MODO="$MODO_DEFECTO"
 if [[ "$MODO_DEFECTO" == "RDP" ]]; then
     TXT_DEFECTO="RDP"
-    LINEA_AULA='  │  AulaESO: por defecto RDP                   │\n'
+    LINEA_AULA='  │  Equipo no registrado: por defecto RDP      │\n'
     LINEA_I='  │    [I] Instalación                          │\n'
     LINEA_R='  │    [R] RDP          (por defecto)           │\n'
 else
@@ -274,9 +316,13 @@ if [[ $REPO_OK -eq 1 ]]; then
     paso_repo env DEBIAN_FRONTEND=noninteractive apt-get update -q </dev/null
 fi
 if [[ $REPO_OK -eq 1 ]]; then
-    log "Asegurando que git está instalado..."
-    paso_repo env DEBIAN_FRONTEND=noninteractive apt-get install git -y </dev/null
-    log "git instalado: $(git --version 2>/dev/null || echo 'no encontrado')"
+    if command -v git >/dev/null 2>&1; then
+        log "git ya viene en la ISO (0a-CreaISO.sh): $(git --version 2>/dev/null)"
+    else
+        log "git no está en la ISO: instalando por red..."
+        paso_repo env DEBIAN_FRONTEND=noninteractive apt-get install git -y </dev/null
+        log "git instalado: $(git --version 2>/dev/null || echo 'no encontrado')"
+    fi
 fi
 
 # ─────────────── SSH del Live (solo Instalación) ───

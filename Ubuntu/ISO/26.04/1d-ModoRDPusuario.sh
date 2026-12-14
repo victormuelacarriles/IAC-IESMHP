@@ -36,7 +36,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.2-20261214"   # 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar; 1.2: credenciales para 1e (capturas)
+VERSIONSCRIPT="1.4-20261214"   # 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar; 1.2: credenciales para 1e (capturas); 1.3: aviso de monitorización antes de abrir Remmina; 1.4: el bind LDAP, en 1d-BindAD.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -48,6 +48,7 @@ DCS_AD="${DCS_AD:-10.0.1.48 10.0.1.54}"
 FICHERO_USUARIOS_EQUIPOS="${FICHERO_USUARIOS_EQUIPOS:-${RAIZSCRIPTS}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py}"
 URL_USUARIOS_EQUIPOS="${URL_USUARIOS_EQUIPOS:-${GITRAW}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py}"
 FICHERO_CRED_MODORDP="${FICHERO_CRED_MODORDP:-/run/iac-modordp/credenciales}"
+CAPTURAS_INTERVALO="${CAPTURAS_INTERVALO:-30}"
 
 # Mismos datos RDP que 1b-ModoRDP.sh (credenciales de gnome-remote-desktop de
 # los equipos del aula; luego el alumno entra en GDM con su usuario).
@@ -152,82 +153,16 @@ equipos_de() {
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Comprobación contra el AD: bind LDAP simple, en Python puro (el Live no trae
-# ldap3 ni ldap-utils). Contraseña por stdin. Salida: 0 válido, 1 credenciales
-# incorrectas (49), 3 el DC rechaza por otro motivo, 2 ningún DC responde.
-# Imprime una línea con el servidor y el diagnóstico del AD (data 52e, ...).
+# ldap3 ni ldap-utils). El código está en el fichero aparte 1d-BindAD.py (misma
+# carpeta que este script, o la copia de la ISO en /iac-iesmhp/). Contraseña por
+# stdin. Salida: 0 válido, 1 credenciales incorrectas (49), 3 el DC rechaza por
+# otro motivo, 2 ningún DC responde.
 # ═════════════════════════════════════════════════════════════════════════════
-read -r -d '' PY_BIND <<'PYEOF'
-import socket, ssl, sys
-usuario, servidores = sys.argv[1], sys.argv[2:]
-pw = sys.stdin.buffer.read()
-
-def L(n):
-    if n < 0x80:
-        return bytes([n])
-    b = n.to_bytes((n.bit_length() + 7) // 8, "big")
-    return bytes([0x80 | len(b)]) + b
-
-def T(t, v):
-    return bytes([t]) + L(len(v)) + v
-
-# LDAPMessage { messageID 1, BindRequest [APPLICATION 0] { version 3, name, simple [0] } }
-PETICION = T(0x30, T(0x02, b"\x01") +
-             T(0x60, T(0x02, b"\x03") + T(0x04, usuario.encode()) + T(0x80, pw)))
-
-def lee(f, n):
-    d = f.read(n)
-    if len(d) != n:
-        raise EOFError("respuesta cortada")
-    return d
-
-def tlv(b, i):
-    t, n = b[i], b[i + 1]
-    i += 2
-    if n & 0x80:
-        k = n & 0x7F
-        n = int.from_bytes(b[i:i + k], "big")
-        i += k
-    return t, b[i:i + n], i + n
-
-def bind(ip, puerto, con_tls):
-    s = socket.create_connection((ip, puerto), timeout=3)
-    try:
-        if con_tls:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            s = ctx.wrap_socket(s)
-        s.sendall(PETICION)
-        f = s.makefile("rb")
-        cab = lee(f, 2)
-        n = cab[1]
-        if n & 0x80:
-            n = int.from_bytes(lee(f, n & 0x7F), "big")
-        cuerpo = lee(f, n)
-        _, _, i = tlv(cuerpo, 0)                 # messageID
-        t, op, _ = tlv(cuerpo, i)
-        if t != 0x61:                            # BindResponse
-            raise ValueError("respuesta LDAP inesperada (0x%02x)" % t)
-        _, rc, i = tlv(op, 0)                    # resultCode
-        _, _, i = tlv(op, i)                     # matchedDN
-        _, diag, _ = tlv(op, i)                  # diagnosticMessage
-        return int.from_bytes(rc, "big"), diag.decode("utf-8", "replace").strip("\x00 ")
-    finally:
-        s.close()
-
-ultimo = "sin controladores"
-for ip in servidores:
-    for puerto, con_tls in ((636, True), (389, False)):
-        try:
-            rc, diag = bind(ip, puerto, con_tls)
-        except Exception as e:
-            ultimo = "%s:%d %s: %s" % (ip, puerto, type(e).__name__, e)
-            continue
-        print("%s:%d%s resultado=%d %s" % (ip, puerto, " (TLS)" if con_tls else "", rc, diag))
-        sys.exit(0 if rc == 0 else (1 if rc == 49 else 3))
-print("Ningún controlador responde (último: %s)" % ultimo)
-sys.exit(2)
-PYEOF
+PY_BIND_FILE="$_DIR/1d-BindAD.py"
+[[ -f "$PY_BIND_FILE" ]] || PY_BIND_FILE="/iac-iesmhp/1d-BindAD.py"
+[[ -f "$PY_BIND_FILE" ]] \
+    || { warn "No se encuentra 1d-BindAD.py (ni en $_DIR ni en /iac-iesmhp): no se puede validar en el dominio."; exit 1; }
+_al_log "Validación LDAP con $PY_BIND_FILE"
 
 # Motivo legible a partir del «data XXX» que devuelve el AD con el código 49.
 motivo_ad() {
@@ -314,7 +249,7 @@ while true; do
     fi
 
     di "\n  Comprobando en el dominio ${DOMINIO_AD}..."
-    RES="$(printf '%s' "$PASS" | python3 -c "$PY_BIND" "${USUARIO}@${DOMINIO_AD}" "${SERVIDORES[@]}" 2>&1)"
+    RES="$(printf '%s' "$PASS" | python3 -I "$PY_BIND_FILE" "${USUARIO}@${DOMINIO_AD}" "${SERVIDORES[@]}" 2>&1)"
     RC=$?
     (( RC == 0 )) || PASS=""   # si vale, se guarda para 1e (capturas en el NAS)
     _al_log "Comprobación de ${USUARIO}: código $RC — $RES"
@@ -420,7 +355,25 @@ log "Remmina configurado con ${#FICHEROS[@]} conexión(es)."
 # ═════════════════════════════════════════════════════════════════════════════
 # Abrir Remmina: con un equipo, directamente la conexión; con varios, la lista.
 # ═════════════════════════════════════════════════════════════════════════════
+# Aviso de monitorización (una sola vez, antes de abrir Remmina). Sustituye al
+# destello que antes mostraba cada captura. Bloquea hasta que el alumno acepta;
+# si no hay zenity, notify-send; si tampoco, por el terminal.
+avisa_monitorizacion() {
+    local titulo="Aviso: sesión monitorizada"
+    local texto="La sesión va a ser monitorizada por el profesorado del centro.\nSe van a guardar capturas de pantalla cada ${CAPTURAS_INTERVALO} segundos."
+    if como_usuario sh -c 'command -v zenity >/dev/null 2>&1'; then
+        como_usuario zenity --warning --title="$titulo" \
+            --text="$texto" --no-wrap 2>/dev/null || true
+    elif como_usuario sh -c 'command -v notify-send >/dev/null 2>&1'; then
+        como_usuario notify-send -u critical "$titulo" "$(printf '%b' "$texto")" 2>/dev/null || true
+    fi
+    di ""
+    di "  ${YELLOW}${titulo}:${NC}"
+    di "  $(printf '%b' "$texto" | sed 's/^/  /')"
+}
+
 if [[ $HAY_SESION -eq 1 ]]; then
+    avisa_monitorizacion
     if ! remmina_conectado; then
         pkill -u "$USUARIO_LIVE" -x remmina 2>/dev/null && sleep 1
     fi

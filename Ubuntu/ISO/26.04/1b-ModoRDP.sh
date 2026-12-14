@@ -39,7 +39,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="2.1-20261214"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d)
+VERSIONSCRIPT="2.2-20261214"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d); 2.2: escritorio sin iconos (incluido el del instalador)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -276,6 +276,19 @@ if [[ $HAY_SESION -eq 1 ]]; then
     como_usuario gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 'nothing' 2>/dev/null || true
     como_usuario gsettings set org.gnome.desktop.lockdown disable-lock-screen true 2>/dev/null || true
     como_usuario gsettings set org.gnome.shell favorite-apps "['org.remmina.Remmina.desktop']" 2>/dev/null || true
+fi
+
+# 4f. Escritorio sin iconos (incluido «Instalar Ubuntu»). Se borran los ficheros
+#     de ~/Desktop y se ocultan los iconos automáticos de la extensión DING
+#     (home, papelera, unidades). El alumno solo usa Remmina.
+log "Dejando el escritorio sin iconos..."
+if [[ -d "${HOME_LIVE}/Desktop" ]]; then
+    find "${HOME_LIVE}/Desktop" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+fi
+if [[ $HAY_SESION -eq 1 ]]; then
+    for k in show-home show-trash show-network-volumes show-volumes; do
+        como_usuario gsettings set org.gnome.shell.extensions.ding "$k" false 2>/dev/null || true
+    done
 fi
 
 log "=== 1b-ModoRDP.sh finalizado: $(date) ==="

@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.5-20261214"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e)
+VERSIONSCRIPT="1.6-20261214"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -33,8 +33,11 @@ RDP_SCRIPT="${SCRIPT_DIR}/1b-ModoRDP.sh"
 RDP_RESTO_SCRIPT="${SCRIPT_DIR}/1c-ModoRDPresto.sh"
 RDP_USUARIO_SCRIPT="${SCRIPT_DIR}/1d-ModoRDPusuario.sh"
 RDP_CAPTURAS_SCRIPT="${SCRIPT_DIR}/1e-ModoRDPcapturas.sh"
+RDP_BIND_PY="${SCRIPT_DIR}/1d-BindAD.py"            # bind LDAP de 1d (código aparte)
+RDP_CAPTURAS_PY="${SCRIPT_DIR}/1e-CapturaPortal.py" # captura por el portal de 1e (código aparte)
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
+MACS_CSV="$(cd "${SCRIPT_DIR}/../../.." && pwd)/macs.csv"   # fallback para el modo por defecto de 0b
 
 WORK_DIR="$(mktemp -d /tmp/iso_build_XXXXXX)"
 ISO_DIR="${WORK_DIR}/iso"
@@ -252,6 +255,14 @@ actualizar_paquetes_squashfs() {
             || { desmontar_chroot; err "apt-get full-upgrade falló en el chroot (capa a medio actualizar: no se genera la ISO)."; }
         "${en_chroot[@]}" apt-get "${apt_opts[@]}" autoremove --purge </dev/null || true
 
+        # git en la ISO: 0b-Github.sh clona el repo con él. Pre-instalado aquí,
+        # el clonado no depende de un `apt-get install git` en caliente (más
+        # rápido y robusto, y funciona aunque apt no tenga red en el aula). No
+        # fatal si falla (0b lo instalaría por red).
+        "${en_chroot[@]}" apt-get "${apt_opts[@]}" install git </dev/null \
+            && log "  git incluido en la ISO (clonado del repo)" \
+            || warn "  No se pudo incluir git (0b lo instalará por red si hace falta)"
+
         # cifs-utils para 1e-ModoRDPcapturas.sh (montar el NAS en modo RDP): así
         # no depende de instalarlo por red en el aula. No fatal si falla.
         "${en_chroot[@]}" apt-get "${apt_opts[@]}" install cifs-utils </dev/null \
@@ -342,17 +353,24 @@ customize_squashfs() {
     # sin esperar a la red) y, tras clonar, el 1c-ModoRDPresto.sh del repo; si no
     # hay GitHub o el clonado falla, usa esta copia de 1c. Ambos cargan comun.sh
     # de su misma carpeta; 1b toma de ahí Autorizados.txt (claves SSH de root).
-    log "Copiando 1b/1c/1d/1e-ModoRDP*.sh + comun.sh + Autorizados.txt a /iac-iesmhp/ del Live"
+    log "Copiando 1b/1c/1d/1e-ModoRDP*.sh (+ .py) + comun.sh + Autorizados.txt + macs.csv a /iac-iesmhp/ del Live"
     install -d -m 755 "${SQUASHFS_DIR}/iac-iesmhp"
     install -m 755 "${RDP_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1b-ModoRDP.sh"
     install -m 755 "${RDP_RESTO_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1c-ModoRDPresto.sh"
     install -m 755 "${RDP_USUARIO_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1d-ModoRDPusuario.sh"
     install -m 755 "${RDP_CAPTURAS_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1e-ModoRDPcapturas.sh"
+    install -m 644 "${RDP_BIND_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1d-BindAD.py"
+    install -m 644 "${RDP_CAPTURAS_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-CapturaPortal.py"
     install -m 644 "${COMUN_SH}"   "${SQUASHFS_DIR}/iac-iesmhp/comun.sh"
     if [[ -f "${AUTORIZADOS_TXT}" ]]; then
         install -m 644 "${AUTORIZADOS_TXT}" "${SQUASHFS_DIR}/iac-iesmhp/Autorizados.txt"
     else
         warn "  Sin ${AUTORIZADOS_TXT}: el modo RDP sin GitHub no tendrá claves SSH para root."
+    fi
+    if [[ -f "${MACS_CSV}" ]]; then
+        install -m 644 "${MACS_CSV}" "${SQUASHFS_DIR}/iac-iesmhp/macs.csv"
+    else
+        warn "  Sin ${MACS_CSV}: 0b decidirá el modo por defecto solo con la descarga de GitHub."
     fi
 
     # ── Desactivar el instalador predeterminado de Ubuntu ──────────────────

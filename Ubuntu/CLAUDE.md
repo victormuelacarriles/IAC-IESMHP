@@ -123,33 +123,51 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     1d antes de salir (si no, el `exec bash` del wrapper competiría por el
     terminal). Con una ISO sin 1d se lanza el del repo tras clonar.
   - Sin terminal o sin nadie delante → el modo por defecto (compatible headless).
-  - **Modo por defecto según la IP** (v1.5): antes de preguntar espera hasta
-    10 s a tener IPv4. Si hay una IP **dinámica (DHCP) en `10.0.33.0/24`** →
-    **AulaESO: por defecto RDP** (lo indica en el recuadro y en el log). Con otra
-    red, IP fija o sin IP → por defecto Instalación. `RED_RDP_DEFECTO="10.0.33"`
-    en 0b debe coincidir con `RED_ESO` de `comun.sh`. ⚠ Sin nadie delante, un
-    equipo con DHCP en 10.0.33.x **ya no se reinstala solo**: hay que pulsar I.
+  - **Modo por defecto según `macs.csv`** (v1.8, 2026-12-14; antes v1.5 era por
+    IP dinámica en `10.0.33.0/24`): antes de preguntar, 0b mira si la **MAC** de
+    alguna tarjeta **física** del equipo (de `/sys/class/net/*/address`, sin `lo`
+    ni virtuales, en minúsculas) está en `macs.csv`:
+    - **MAC registrada** en `macs.csv` → equipo del proyecto → **por defecto
+      Instalación**.
+    - **MAC NO registrada** → equipo sin registrar → **por defecto RDP** (cliente
+      ligero de examen). RDP es además el defecto si **no se puede comprobar** la
+      lista (RDP no toca discos: por seguridad).
+    - `macs.csv` se obtiene de **GitHub** (la última versión, `GITRAW` =
+      `raw.githubusercontent.com/<user>/<repo>/refs/heads/main/macs.csv`; el repo
+      aún no está clonado) y, sin red, de la **copia que 0a mete en la ISO**
+      (`/iac-iesmhp/macs.csv`, puede estar desfasada). Espera hasta 10 s a tener
+      IPv4 antes de descargar.
+    - ⚠ Cambio de comportamiento headless: un equipo **registrado** que arranque
+      la ISO **se reinstala solo** (por defecto Instalación); uno **no
+      registrado** queda en RDP por defecto. Ya no se usa la red `10.0.33.x`.
 - En modo RDP la falta de GitHub o un fallo del clonado no abortan.
+- **`git` ya viene en la ISO** (0a-CreaISO.sh v1.6: `apt-get install git` en el
+  chroot del squashfs): 0b solo lo instala por red si faltara. El clonado del
+  repo no depende de un `apt install` en caliente.
 
 ### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + 1d-ModoRDPusuario.sh + 1e-ModoRDPcapturas.sh — Live CD como cliente ligero RDP
 - **Orden (2026-12-14)**: al pulsar R, 1b (rápido) y enseguida **1d pregunta el
   usuario** mientras **1c va por detrás** (salida solo a log). El alumno no
   espera a red/clonado/limpieza y, sin nadie delante, la pregunta no retrasa
   el SSH (regla headless 3).
-- **1b (v2.1) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
+- **1b (v2.2) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
   `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
   destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
   ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa); **ya no
   lo lanza** (v2.1: lo abre 1d). Después bloquea al usuario `ubuntu`: contraseña aleatoria
   (solo en `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin
   `NOPASSWD` de casper, regla polkit que niega instalar; claves de
-  `Autorizados.txt` en `/root/.ssh/authorized_keys`.
+  `Autorizados.txt` en `/root/.ssh/authorized_keys`. **Escritorio sin iconos**
+  (v2.2, 2026-12-14): borra todo lo de `~/Desktop` (incluido el icono «Instalar
+  Ubuntu») y oculta los iconos automáticos de la extensión DING (`show-home`,
+  `show-trash`, `show-network-volumes`, `show-volumes`). Sin bloqueo de pantalla.
 - **1c (v1.2) = resto, lento, por detrás**: instala/arranca `openssh-server`
   (`ssh root@IP` con clave) y purga LibreOffice y navegadores. **Sin
   `apt-get autoremove`** (v1.2): corre mientras el alumno usa Remmina y, tras
   quitar los metapaquetes del escritorio, podría llevarse Remmina o la sesión.
   Ningún fallo es fatal.
-- **1d (v1.1, 2026-12-14) = usuario del dominio → su equipo**: pregunta por
+- **1d (v1.4, 2026-12-14) = usuario del dominio → su equipo** (el bind LDAP está
+  en el fichero aparte `1d-BindAD.py`, misma carpeta o `/iac-iesmhp/`): pregunta por
   `/dev/tty` el usuario del dominio y la contraseña (con asteriscos) y la valida
   con un **bind LDAP simple** `usuario@iesmhp.local` (Python puro, sin `ldap3`
   ni `ldap-utils`) contra `DCS_AD` (`10.0.1.48`, luego `10.0.1.54`); en cada DC
@@ -169,28 +187,50 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   validar, deja usuario+contraseña en `FICHERO_CRED_MODORDP` (`/run`, tmpfs,
   solo root, formato `credentials=` de `mount.cifs`) para que 1e monte el NAS;
   1e lo lee y lo borra. Si luego se identifica otro usuario, 1e cambia a él.
-- **1e (v1.0, 2026-12-14) = registro de actividad del examen en el NAS**:
+  **Aviso de monitorización** (v1.3, 2026-12-14): antes de abrir Remmina muestra
+  un diálogo (zenity; si no, `notify-send`; si tampoco, por el terminal) que
+  avisa de que «la sesión va a ser monitorizada por el profesorado del centro;
+  se van a guardar capturas de pantalla cada `CAPTURAS_INTERVALO` s». Sustituye
+  al destello que antes mostraba cada captura (ver 1e).
+- **1e (v1.2, 2026-12-14) = registro de actividad del examen en el NAS** (la
+  captura por el portal está en el fichero aparte `1e-CapturaPortal.py`, misma
+  carpeta o `/iac-iesmhp/`):
   equipos del centro como cliente ligero para una prueba supervisada
   (`PruebaRapidosX3/Actividad`); guarda en el NAS una imagen de la pantalla
   cada `CAPTURAS_INTERVALO` s (30) **mientras hay una conexión RDP de Remmina
   abierta** (`ss … :3389`). Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
   (lo primero del trabajo de fondo), con `setsid`. (1) asegura `cifs-utils`
-  (ya en la ISO; si no, lo instala); (2) **preconcede el permiso de captura**
-  del portal en el almacén de permisos del usuario del Live (tabla
-  `screenshot`), porque GNOME 50/Wayland lo pediría con un diálogo que nadie
-  contestaría — captura por `org.freedesktop.portal.Screenshot` no
-  interactivo; (3) espera las credenciales de 1d; (4) localiza el NAS: la
-  `.NAS_OCTETO` (253) de la red del equipo (`10.0.32.253`, `10.0.72.253`…) o,
-  si no responde por SMB 445, `NAS_IP_RESPALDO` (`10.0.1.100`); (5) monta
-  `//NAS/PruebaRapidosX3/Actividad/Capturas` (`NAS_RUTA_CAPTURAS`) con el
-  usuario del dominio (prueba dominio `IESMHP`, luego `iesmhp.local`, luego
-  sin dominio), solo root, y crea la subcarpeta `<usuario>`; (6) sube
-  `<usuario>/AAAA-MM-DD_HH-MM-SS_<IP>.png`. Headless: si el NAS o el montaje
-  fallan, reintenta cada minuto; nunca pregunta. Variables en `comun.sh`
-  (`NAS_*`, `CAPTURAS_INTERVALO`, `FICHERO_CRED_MODORDP`). `cifs-utils` se
-  incluye en la ISO (`0a-CreaISO.sh` v1.5). ⚠ **Por validar en el Live real**:
-  que el portal capture sin diálogo con el permiso preconcedido (si saliera, 1e
-  lo cierra a los 8 s y reintenta).
+  (ya en la ISO; si no, lo instala); (2) **captura SIN flash** (v1.1): por el
+  API interno `org.gnome.Shell.Screenshot` con `flash=false` (no muestra el
+  destello ni usa el portal). Solo si ese método no está disponible cae al
+  **portal** `org.freedesktop.portal.Screenshot` no interactivo (que sí
+  destella), para lo que sigue **preconcediendo el permiso de captura** en el
+  almacén de permisos del usuario del Live (tabla `screenshot`); el aviso al
+  alumno lo da 1d una sola vez; (3) espera las credenciales de 1d; (4) localiza
+  el NAS: la `.NAS_OCTETO` (253) de la red del equipo (`10.0.32.253`,
+  `10.0.72.253`…) o, si no responde por SMB 445, `NAS_IP_RESPALDO`
+  (`10.0.1.100`); (5) monta `//NAS/PruebaRapidosX3/Actividad/Capturas`
+  (`NAS_RUTA_CAPTURAS`) con el usuario del dominio (prueba dominio `IESMHP`,
+  luego `iesmhp.local`, luego sin dominio), solo root, y crea la subcarpeta
+  `<usuario>`; (6) sube `<usuario>/AAAA-MM-DD_HH-MM-SS_<IP>.png`. Headless: si el
+  NAS o el montaje fallan, reintenta cada minuto; nunca pregunta. Variables en
+  `comun.sh` (`NAS_*`, `CAPTURAS_INTERVALO`, `FICHERO_CRED_MODORDP`). `cifs-utils`
+  se incluye en la ISO (`0a-CreaISO.sh` v1.5). ⚠ **Por validar en el Live real**:
+  que `org.gnome.Shell.Screenshot` capture sin flash en GNOME 50/Wayland (si no,
+  cae al portal, que destella y se preconcede el permiso).
+  - ⛔ **PENDIENTE DE RESOLVER — permisos de la carpeta del NAS** (2026-12-14):
+    se quiere que la subcarpeta `<usuario>` solo sea accesible por el propio
+    usuario, los administradores y los grupos `IESMHP\grupodepinformatica` y
+    `IESMHP\grupoprofesinfo`, y que el alumno **pueda crear capturas pero NO
+    borrarlas/modificarlas ni borrar la carpeta** (solo profesorado/admins).
+    No implementado todavía. Obstáculo: 1e monta el NAS **con las credenciales
+    del propio alumno**, así que en SMB es el dueño de lo que escribe; fijar la
+    ACL «crear sí, borrar/modificar no» desde el Live por `setcifsacl` necesita
+    los SID de usuario y grupos y el Live no trae herramientas de dominio.
+    Opciones barajadas: (A) ACL con herencia en la carpeta padre `Capturas` del
+    NAS —robusto, configuración única en el NAS—; (B) montar con una cuenta de
+    servicio (proctor) en vez de la del alumno —requiere guardar su contraseña—;
+    (C) `setcifsacl` desde el Live —frágil—. Decisión aplazada por el propietario.
 - Los lanza `0b-Github.sh` (1ª pregunta: 1b y 1d de la ISO; tras clonar, 1e y
   1c del repo) o `1-SetupLiveCD.sh` (2ª pregunta, v23.7: 1b, 1d en segundo
   plano, 1e y 1c con la salida a `/dev/null` —ya tienen su log—, y espera a 1d).
