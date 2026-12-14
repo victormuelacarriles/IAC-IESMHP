@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.7-20261214"       #Versión del script (1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
+VERSIONSCRIPT="1.8-20261214"       #Versión del script (1.8: embebe 1e-CapturaSinFlash.py; 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -37,6 +37,7 @@ RDP_USUARIO_SCRIPT="${SCRIPT_DIR}/1d-ModoRDPusuario.sh"
 RDP_CAPTURAS_SCRIPT="${SCRIPT_DIR}/1e-ModoRDPcapturas.sh"
 RDP_BIND_PY="${SCRIPT_DIR}/1d-BindAD.py"            # bind LDAP de 1d (código aparte)
 RDP_CAPTURAS_PY="${SCRIPT_DIR}/1e-CapturaPortal.py" # captura por el portal de 1e (código aparte)
+RDP_SINFLASH_PY="${SCRIPT_DIR}/1e-CapturaSinFlash.py" # captura sin destello de 1e (código aparte)
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
 MACS_CSV="$(cd "${SCRIPT_DIR}/../../.." && pwd)/macs.csv"   # fallback para el modo por defecto de 0b
@@ -363,6 +364,7 @@ customize_squashfs() {
     install -m 755 "${RDP_CAPTURAS_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1e-ModoRDPcapturas.sh"
     install -m 644 "${RDP_BIND_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1d-BindAD.py"
     install -m 644 "${RDP_CAPTURAS_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-CapturaPortal.py"
+    install -m 644 "${RDP_SINFLASH_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-CapturaSinFlash.py"
     install -m 644 "${COMUN_SH}"   "${SQUASHFS_DIR}/iac-iesmhp/comun.sh"
     if [[ -f "${AUTORIZADOS_TXT}" ]]; then
         install -m 644 "${AUTORIZADOS_TXT}" "${SQUASHFS_DIR}/iac-iesmhp/Autorizados.txt"

@@ -38,7 +38,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.2-20261214"   # 1.1: captura sin flash por org.gnome.Shell.Screenshot (flash=false), portal de respaldo; 1.2: el Python del portal, en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.3-20261214"   # 1.3: sin flash de verdad (1e-CapturaSinFlash.py reclama org.gnome.Screenshot; con gdbus daba AccessDenied y caía al portal); 1.1: captura sin flash por org.gnome.Shell.Screenshot (flash=false), portal de respaldo; 1.2: el Python del portal, en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -129,18 +129,24 @@ PY_CAPTURA_FILE="$_DIR/1e-CapturaPortal.py"
 
 # Captura SIN flash por el API interno de GNOME Shell (org.gnome.Shell.Screenshot,
 # parámetro flash=false). No usa el portal (no pide permiso) ni muestra el
-# destello que el alumno vería cada CAPTURAS_INTERVALO s. Si el shell no expone
-# el método (versiones que lo restringen), devuelve 1 y se usa el portal.
+# destello que el alumno vería cada CAPTURAS_INTERVALO s.
+# v1.3: GNOME Shell (≥ 41; comprobado en 50.1) rechaza la llamada con
+# «AccessDenied: Screenshot is not allowed» si quien llama no tiene un nombre de
+# su lista blanca: por eso con gdbus siempre se caía al portal (destello).
+# 1e-CapturaSinFlash.py reclama antes el nombre org.gnome.Screenshot y luego
+# pide la captura. Si falla, devuelve 1 y se usa el portal.
+PY_SINFLASH_FILE="$_DIR/1e-CapturaSinFlash.py"
+[[ -f "$PY_SINFLASH_FILE" ]] || PY_SINFLASH_FILE="/iac-iesmhp/1e-CapturaSinFlash.py"
+[[ -f "$PY_SINFLASH_FILE" ]] \
+    || warn "No se encuentra 1e-CapturaSinFlash.py: las capturas irán por el portal (con destello)."
+AVISO_PORTAL=0   # para avisar en el log una sola vez de que se usa el portal
 captura_shell_en() {
-    local destino="$1" tmp res
+    local destino="$1" tmp
+    [[ -f "$PY_SINFLASH_FILE" ]] || return 1
     tmp="$(runuser -u "$USUARIO_LIVE" -- mktemp /tmp/iac-cap-XXXXXX.png 2>/dev/null)" || return 1
-    res="$(como_usuario gdbus call --session \
-        --dest org.gnome.Shell.Screenshot \
-        --object-path /org/gnome/Shell/Screenshot \
-        --method org.gnome.Shell.Screenshot.Screenshot false false "$tmp" \
-        2>>"$LOG1E")" || { rm -f "$tmp"; return 1; }
-    # Respuesta esperada: (true, '/tmp/....png')
-    [[ "$res" == "(true,"* && -s "$tmp" ]] || { rm -f "$tmp"; return 1; }
+    como_usuario python3 -I "$PY_SINFLASH_FILE" "$tmp" 2>>"$LOG1E" </dev/null \
+        || { rm -f "$tmp"; return 1; }
+    [[ -s "$tmp" ]] || { rm -f "$tmp"; return 1; }
     mv -f "$tmp" "$destino" 2>/dev/null || { cp -f "$tmp" "$destino" && rm -f "$tmp"; }
     [[ -f "$destino" ]]
 }
@@ -152,6 +158,8 @@ captura_en() {
     local destino="$1" uri origen tmp
     captura_shell_en "$destino" && return 0
     [[ -f "$PY_CAPTURA_FILE" ]] || return 1
+    [[ $AVISO_PORTAL -eq 1 ]] || { AVISO_PORTAL=1
+        warn "Captura sin flash no disponible: se usa el portal (CON destello). Motivo en las líneas anteriores del log."; }
     concede_permiso_captura
     tmp="$(como_usuario python3 -I "$PY_CAPTURA_FILE" x 2>>"$LOG1E")" || return 1
     uri="$tmp"
