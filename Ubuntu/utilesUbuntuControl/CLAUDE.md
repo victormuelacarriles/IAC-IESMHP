@@ -17,6 +17,7 @@ control** (Linux) con acceso de red a las aulas.
 | [`ControlIABD/`](ControlIABD/CLAUDE.md) | Encender (WoL) y apagar (SSH `poweroff`) el aula **IABD** (`10.0.72.x`). Scripts Bash simples con MACs/IPs fijas. | [CLAUDE.md](ControlIABD/CLAUDE.md) |
 | [`ControlSMRD/`](ControlSMRD/CLAUDE.md) | Encender y apagar el aula **SMRD** (`10.0.32.x`), apagado automático por cron de equipos sin sesiones, inventario Ansible y ejemplos de comandos ad-hoc. | [CLAUDE.md](ControlSMRD/CLAUDE.md) |
 | [`homeAlumno/`](homeAlumno/CLAUDE.md) | `EnciendeAlumno.py`: "portero" SSH. Un alumno/profesor entra por SSH al usuario `alumno` de la VM, se autentica contra el AD y el script **enciende por WoL su equipo asignado** y espera a que responda. | [CLAUDE.md](homeAlumno/CLAUDE.md) |
+| [`root/Monitor/`](root/Monitor/CLAUDE.md) | **Monitor de conexiones** de SMRD e IABD (RDP, SSH, local): timers a las 11:00 y 18:00 (solo encendidos) y 05:10 (WoL de los no leídos + apagado), CSV y Excel con consulta por usuario. `ConfiguraMonitor/` prepara la VM; `Scripts/` es el sistema. Corre como root. | [CLAUDE.md](root/Monitor/CLAUDE.md) |
 
 ## Requisitos de la VM de control
 

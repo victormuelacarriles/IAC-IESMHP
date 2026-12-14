@@ -1,0 +1,8 @@
+En \\10.0.32.253\PruebaRapidosX3\Actividad quiero dos carpetas "Capturas" y "Sesiones"
+	Capturas una carpeta por cada usuario del dominio, organizadas en Profesores y Alumnos
+	En Alumnos habrá subcarpetas por tipos de alumnos, coincidiendo con la unidad organizativa que esté
+	Sesiones
+
+
+- Que Actividad sea una carpeta oculta. 
+- Que los alumnos puedan entrar en .\Actividad, no puedan entrar en "Actividad
