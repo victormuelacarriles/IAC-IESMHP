@@ -25,7 +25,7 @@ Automatización del despliegue de Ubuntu 26.04 Desktop en equipos del IES Miguel
        └── iac-iesmhp-launch.sh    ← autostart GNOME del Live CD, abre terminal
             └── iac-iesmhp-run.sh  ← instalado en el squashfs por 0a-CreaISO.sh
                  └── 0b-Github.sh  ← PRIMERO pregunta el modo (I/R); luego red, hora, clona el repo
-                      ├── [R] 1b-ModoRDP.sh (copia de la ISO, al instante) → 1c-ModoRDPresto.sh (del repo)
+                      ├── [R] 1b-ModoRDP.sh (copia de la ISO, al instante) → 1c-ModoRDPresto.sh (del repo) → 1d-ModoRDPusuario.sh
                       └── [I] 1-SetupLiveCD.sh     ← particiona discos, monta squashfs capas, prepara chroot
                            └── 2-SetupSOdesdeLiveCD.sh  ← corre DENTRO del chroot, configura el SO instalado
                                 └── [reboot → primer arranque]
@@ -118,7 +118,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     equipo con DHCP en 10.0.33.x **ya no se reinstala solo**: hay que pulsar I.
 - En modo RDP la falta de GitHub o un fallo del clonado no abortan.
 
-### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh — Live CD como cliente ligero RDP
+### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + 1d-ModoRDPusuario.sh — Live CD como cliente ligero RDP
 - **1b (v2.0) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
   `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
   destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
@@ -127,8 +127,26 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   (solo en `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin
   `NOPASSWD` de casper, regla polkit que niega instalar; claves de
   `Autorizados.txt` en `/root/.ssh/authorized_keys`.
-- **1c (v1.0) = resto, lento**: instala/arranca `openssh-server` (`ssh root@IP`
-  con clave) y purga LibreOffice y navegadores. Ningún fallo es fatal.
+- **1c (v1.1) = resto, lento**: instala/arranca `openssh-server` (`ssh root@IP`
+  con clave), purga LibreOffice y navegadores y, **lo último**, lanza 1d.
+  Ningún fallo es fatal.
+- **1d (v1.0, 2026-12-14) = usuario del dominio → su equipo**: pregunta por
+  `/dev/tty` el usuario del dominio y la contraseña (con asteriscos) y la valida
+  con un **bind LDAP simple** `usuario@iesmhp.local` (Python puro, sin `ldap3`
+  ni `ldap-utils`) contra `DCS_AD` (`10.0.1.48`, luego `10.0.1.54`); en cada DC
+  prueba LDAPS 636 y después LDAP 389. Va por IP + UPN: **no necesita DNS del
+  dominio**. Si falla (credenciales, cuenta bloqueada/caducada según el
+  `data XXX` del AD, DC inaccesible) o el usuario no tiene equipo, **vuelve a
+  preguntar sin fin**. El equipo sale de `DATOS_USUARIOS` de
+  `utilesUbuntuControl/homeAlumno/EnciendeAlumno.py` (`FICHERO_USUARIOS_EQUIPOS`;
+  sin repo, se descarga de GitHub). Borra las conexiones de Remmina y crea una
+  por equipo asignado (`EQUIPO (usuario)`, RDP ubuntu/ubuntu de
+  gnome-remote-desktop; luego se entra en GDM con el usuario del dominio). Con
+  un equipo abre directamente esa conexión; con varios (profesores), la lista.
+  Antes de preguntar cierra la ventana de Remmina (si no hay sesión RDP abierta)
+  para que se vea el terminal. Sin terminal no pregunta (queda la conexión
+  genérica). Va al final para que, sin nadie delante, la espera no bloquee nada.
+  La contraseña no va al log ni a la línea de comandos (stdin de python).
 - Los lanza `0b-Github.sh` (1ª pregunta: 1b de la ISO, 1c del repo) o
   `1-SetupLiveCD.sh` (2ª pregunta: 1b y luego 1c).
 

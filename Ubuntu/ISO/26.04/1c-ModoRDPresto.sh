@@ -11,14 +11,17 @@
 #    1. Instala y arranca openssh-server: mantenimiento por `ssh root@IP` con
 #       las claves de Autorizados.txt (las puso 1b en /root/.ssh/authorized_keys).
 #    2. Desinstala LibreOffice y los navegadores (deb y snap).
+#    3. Lanza 1d-ModoRDPusuario.sh: pregunta en el terminal el usuario del
+#       dominio, lo valida contra el AD y apunta Remmina a SU equipo. Va el
+#       último a propósito: si nadie contesta, la espera no bloquea nada.
 #
-#  Sin preguntas: stdin = /dev/null. Ningún fallo es fatal (el alumno ya está
+#  Sin preguntas propias: stdin = /dev/null (la del paso 3 va por /dev/tty). Ningún fallo es fatal (el alumno ya está
 #  usando Remmina): solo se avisa. Log: /var/log/IAC-IESMHP/Ubuntu/1c-ModoRDPresto.sh.log
 #  Debe ejecutarse como root.
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.0-20261201"
+VERSIONSCRIPT="1.1-20261214"   # 1.1: paso 3, usuario del dominio (1d-ModoRDPusuario.sh)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -84,6 +87,22 @@ for s in firefox chromium brave opera vivaldi libreoffice; do
     rm -f "/snap/bin/${s}" /var/lib/snapd/desktop/applications/${s}_*.desktop 2>/dev/null || true
 done
 rm -f /usr/share/applications/libreoffice*.desktop /usr/share/applications/firefox*.desktop 2>/dev/null || true
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 3. Usuario del dominio → Remmina apuntando a su equipo (1d-ModoRDPusuario.sh)
+#    El último: pregunta por /dev/tty y repite hasta que el usuario sea válido;
+#    sin nadie delante se queda esperando, pero ya no queda nada por hacer.
+# ═════════════════════════════════════════════════════════════════════════════
+SCRIPT_USUARIO=""
+for s in "${SCRIPT_MODORDP_USUARIO:-}" "$_DIR/1d-ModoRDPusuario.sh" "/iac-iesmhp/1d-ModoRDPusuario.sh"; do
+    if [[ -n "$s" && -f "$s" ]]; then SCRIPT_USUARIO="$s"; break; fi
+done
+if [[ -n "$SCRIPT_USUARIO" ]]; then
+    log "Pidiendo el usuario del dominio ($SCRIPT_USUARIO)..."
+    bash "$SCRIPT_USUARIO" </dev/null || warn "1d-ModoRDPusuario.sh terminó con error ($?)."
+else
+    warn "No se encuentra 1d-ModoRDPusuario.sh: Remmina queda con la conexión genérica."
+fi
 
 log "=== 1c-ModoRDPresto.sh finalizado: $(date) ==="
 exit 0

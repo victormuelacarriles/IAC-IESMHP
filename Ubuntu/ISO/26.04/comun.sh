@@ -50,6 +50,7 @@ RAIZLOG="/var/log/${REPO}/${DISTRO}"
 SCRIPT_LIVECD="${RAIZDISTRO}/1-SetupLiveCD.sh"
 SCRIPT_MODORDP="${RAIZDISTRO}/1b-ModoRDP.sh"    # modo RDP (cliente ligero), tecla «R»: parte rápida (Remmina)
 SCRIPT_MODORDP_RESTO="${RAIZDISTRO}/1c-ModoRDPresto.sh"   # modo RDP: resto (SSH, desinstalar)
+SCRIPT_MODORDP_USUARIO="${RAIZDISTRO}/1d-ModoRDPusuario.sh"   # modo RDP: usuario del dominio → Remmina a su equipo
 SCRIPT_CHROOT="${RAIZDISTRO}/2-SetupSOdesdeLiveCD.sh"
 SCRIPT_PRIMERINICIO="${RAIZDISTRO}/3-SetupPrimerInicio.sh"
 SCRIPT_COMPROBACIONES="${RAIZDISTRO}/4-Comprobaciones.sh"
@@ -60,6 +61,14 @@ SCRIPT_AUTOANSIBLE="${RAIZUTILES}/Auto-Ansible.sh"
 FICHERO_MACS="${RAIZSCRIPTS}/macs.csv"          # copia en el clon del repo
 URL_MACS="${GITRAW}/macs.csv"                   # descarga directa (NombreIP.sh)
 FICHERO_AUTORIZADOS="${RAIZSCRIPTS}/Autorizados.txt"
+# Matriz usuario del dominio → equipo (DATOS_USUARIOS de EnciendeAlumno.py).
+# La usa 1d-ModoRDPusuario.sh; sin repo clonado, la descarga de GitHub.
+FICHERO_USUARIOS_EQUIPOS="${RAIZSCRIPTS}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py"
+URL_USUARIOS_EQUIPOS="${GITRAW}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py"
+
+# ── Dominio (Directorio Activo) ──────────────────────────────────────────────
+DOMINIO_AD="iesmhp.local"
+DCS_AD="10.0.1.48 10.0.1.54"  # controladores de dominio, en orden de preferencia
 
 # ── Redes y proxy por aula ───────────────────────────────────────────────────
 # Tercer octeto que identifica cada aula y proxy apt correspondiente. Se
