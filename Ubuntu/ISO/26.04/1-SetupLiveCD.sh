@@ -224,6 +224,7 @@ if [ "$MODO" = "RDP" ]; then
     SCRIPT_RDP="$(_busca "${SCRIPT_MODORDP:-}" 1b-ModoRDP.sh || true)"
     SCRIPT_RDP_RESTO="$(_busca "${SCRIPT_MODORDP_RESTO:-}" 1c-ModoRDPresto.sh || true)"
     SCRIPT_RDP_USUARIO="$(_busca "${SCRIPT_MODORDP_USUARIO:-}" 1d-ModoRDPusuario.sh || true)"
+    SCRIPT_RDP_CAPTURAS="$(_busca "${SCRIPT_MODORDP_CAPTURAS:-}" 1e-ModoRDPcapturas.sh || true)"
     if [ -z "$SCRIPT_RDP" ]; then
         echorojo "No se encuentra 1b-ModoRDP.sh (ni en el repo ni en la ISO). Detenemos."
         sleep 1000 && exit 1
@@ -241,6 +242,10 @@ if [ "$MODO" = "RDP" ]; then
         _pid1d=$!
     else
         echoamarillo "No se encuentra 1d-ModoRDPusuario.sh: Remmina con la conexión genérica."
+    fi
+    # Registro de actividad del examen al NAS (1e), antes de la limpieza (1c).
+    if [ -n "$SCRIPT_RDP_CAPTURAS" ]; then
+        setsid bash "$SCRIPT_RDP_CAPTURAS" </dev/null >/dev/null 2>&1 &
     fi
     if [ -n "$SCRIPT_RDP_RESTO" ]; then
         bash "$SCRIPT_RDP_RESTO" </dev/null >/dev/null 2>&1 || true

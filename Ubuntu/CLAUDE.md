@@ -25,7 +25,7 @@ Automatización del despliegue de Ubuntu 26.04 Desktop en equipos del IES Miguel
        └── iac-iesmhp-launch.sh    ← autostart GNOME del Live CD, abre terminal
             └── iac-iesmhp-run.sh  ← instalado en el squashfs por 0a-CreaISO.sh
                  └── 0b-Github.sh  ← PRIMERO pregunta el modo (I/R); luego red, hora, clona el repo
-                      ├── [R] 1b-ModoRDP.sh (ISO, al instante) → 1d-ModoRDPusuario.sh (ISO, en el terminal) ‖ por detrás: red, clonado, 1c-ModoRDPresto.sh (repo)
+                      ├── [R] 1b-ModoRDP.sh (ISO) → 1d-ModoRDPusuario.sh (ISO, en el terminal) ‖ por detrás: red, clonado, 1e-ModoRDPcapturas.sh (NAS), 1c-ModoRDPresto.sh
                       └── [I] 1-SetupLiveCD.sh     ← particiona discos, monta squashfs capas, prepara chroot
                            └── 2-SetupSOdesdeLiveCD.sh  ← corre DENTRO del chroot, configura el SO instalado
                                 └── [reboot → primer arranque]
@@ -128,7 +128,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     equipo con DHCP en 10.0.33.x **ya no se reinstala solo**: hay que pulsar I.
 - En modo RDP la falta de GitHub o un fallo del clonado no abortan.
 
-### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + 1d-ModoRDPusuario.sh — Live CD como cliente ligero RDP
+### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + 1d-ModoRDPusuario.sh + 1e-ModoRDPcapturas.sh — Live CD como cliente ligero RDP
 - **Orden (2026-12-14)**: al pulsar R, 1b (rápido) y enseguida **1d pregunta el
   usuario** mientras **1c va por detrás** (salida solo a log). El alumno no
   espera a red/clonado/limpieza y, sin nadie delante, la pregunta no retrasa
@@ -162,10 +162,36 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   gnome-remote-desktop; luego se entra en GDM con el usuario del dominio). Con
   un equipo abre directamente esa conexión; con varios (profesores), la lista.
   Sin terminal no pregunta: abre Remmina con la conexión genérica.
-  La contraseña no va al log ni a la línea de comandos (stdin de python).
-- Los lanza `0b-Github.sh` (1ª pregunta: 1b y 1d de la ISO, 1c del repo) o
-  `1-SetupLiveCD.sh` (2ª pregunta, v23.7: 1b, luego 1d en segundo plano y 1c
-  con la salida a `/dev/null` —ya tiene su log—, y espera a 1d).
+  La contraseña no va al log ni a la línea de comandos (stdin de python). Al
+  validar, deja usuario+contraseña en `FICHERO_CRED_MODORDP` (`/run`, tmpfs,
+  solo root, formato `credentials=` de `mount.cifs`) para que 1e monte el NAS;
+  1e lo lee y lo borra. Si luego se identifica otro usuario, 1e cambia a él.
+- **1e (v1.0, 2026-12-14) = registro de actividad del examen en el NAS**:
+  equipos del centro como cliente ligero para una prueba supervisada
+  (`PruebaRapidosX3/Actividad`); guarda en el NAS una imagen de la pantalla
+  cada `CAPTURAS_INTERVALO` s (30) **mientras hay una conexión RDP de Remmina
+  abierta** (`ss … :3389`). Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
+  (lo primero del trabajo de fondo), con `setsid`. (1) asegura `cifs-utils`
+  (ya en la ISO; si no, lo instala); (2) **preconcede el permiso de captura**
+  del portal en el almacén de permisos del usuario del Live (tabla
+  `screenshot`), porque GNOME 50/Wayland lo pediría con un diálogo que nadie
+  contestaría — captura por `org.freedesktop.portal.Screenshot` no
+  interactivo; (3) espera las credenciales de 1d; (4) localiza el NAS: la
+  `.NAS_OCTETO` (253) de la red del equipo (`10.0.32.253`, `10.0.72.253`…) o,
+  si no responde por SMB 445, `NAS_IP_RESPALDO` (`10.0.1.100`); (5) monta
+  `//NAS/PruebaRapidosX3/Actividad/Capturas` (`NAS_RUTA_CAPTURAS`) con el
+  usuario del dominio (prueba dominio `IESMHP`, luego `iesmhp.local`, luego
+  sin dominio), solo root, y crea la subcarpeta `<usuario>`; (6) sube
+  `<usuario>/AAAA-MM-DD_HH-MM-SS_<IP>.png`. Headless: si el NAS o el montaje
+  fallan, reintenta cada minuto; nunca pregunta. Variables en `comun.sh`
+  (`NAS_*`, `CAPTURAS_INTERVALO`, `FICHERO_CRED_MODORDP`). `cifs-utils` se
+  incluye en la ISO (`0a-CreaISO.sh` v1.5). ⚠ **Por validar en el Live real**:
+  que el portal capture sin diálogo con el permiso preconcedido (si saliera, 1e
+  lo cierra a los 8 s y reintenta).
+- Los lanza `0b-Github.sh` (1ª pregunta: 1b y 1d de la ISO; tras clonar, 1e y
+  1c del repo) o `1-SetupLiveCD.sh` (2ª pregunta, v23.7: 1b, 1d en segundo
+  plano, 1e y 1c con la salida a `/dev/null` —ya tienen su log—, y espera a 1d).
+  Orden del trabajo de fondo: **clonar GitHub → 1e (capturas) → 1c (limpieza)**.
 
 ### 1-SetupLiveCD.sh — Particionado e instalación del FS (v23.x-zfs)
 - **Detección de discos**: ignora USB y loop; usa `lsblk -dno NAME,SIZE,TRAN`.

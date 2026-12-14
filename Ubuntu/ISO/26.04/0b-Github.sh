@@ -18,7 +18,7 @@ set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.6-20261214-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO); 1.6: RDP pregunta el usuario (1d) a la vez que el resto
+VERSIONSCRIPT="1.7-20261214-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO); 1.6: RDP pregunta el usuario (1d) a la vez que el resto; 1.7: 1e (capturas al NAS) tras clonar, antes de 1c
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
@@ -27,6 +27,7 @@ ESPERA_MODO=30
 RDP_EMBEBIDO="/iac-iesmhp/1b-ModoRDP.sh"
 RDP_RESTO_EMBEBIDO="/iac-iesmhp/1c-ModoRDPresto.sh"
 RDP_USUARIO_EMBEBIDO="/iac-iesmhp/1d-ModoRDPusuario.sh"
+RDP_CAPTURAS_EMBEBIDO="/iac-iesmhp/1e-ModoRDPcapturas.sh"
 PID_1D=""          # 1d-ModoRDPusuario.sh en segundo plano (0b lo espera al salir)
 RDP_RAPIDO_PENDIENTE=0   # 1 = la ISO no traía 1b: se lanza el del repo tras clonar
 REPO_OK=1          # 0 = no se pudo clonar/actualizar el repo (solo tolerado en RDP)
@@ -350,6 +351,22 @@ if [[ "$MODO" == "RDP" ]] && { [[ $REPO_OK -eq 0 ]] || [[ ! -f "$SCRIPT_INSTALL"
     [[ -f "$RDP_RESTO_EMBEBIDO" ]] || err "No hay 1c-ModoRDPresto.sh ni en el repo ni en la ISO (${RDP_RESTO_EMBEBIDO})."
     SCRIPT_INSTALL="$RDP_RESTO_EMBEBIDO"
     warn "Resto del modo RDP con la copia de la ISO: $SCRIPT_INSTALL"
+fi
+
+# ─────────────── Modo RDP: capturas al NAS (1e) ANTES de limpiar (1c) ──
+# Lo primero que corre por detrás tras clonar GitHub: registra la actividad del
+# examen en el NAS en cuanto 1d valide al usuario. En segundo plano (setsid,
+# fuera del terminal). Del repo recién clonado o, sin él, la copia de la ISO.
+if [[ "$MODO" == "RDP" ]]; then
+    RDP_CAPTURAS="$(dirname "$SCRIPT_INSTALL")/1e-ModoRDPcapturas.sh"
+    [[ -f "$RDP_CAPTURAS" ]] || RDP_CAPTURAS="${SCRIPT_MODORDP_CAPTURAS:-$RDP_CAPTURAS_EMBEBIDO}"
+    [[ -f "$RDP_CAPTURAS" ]] || RDP_CAPTURAS="$RDP_CAPTURAS_EMBEBIDO"
+    if [[ -f "$RDP_CAPTURAS" ]]; then
+        log "Lanzando el registro de actividad del examen (${RDP_CAPTURAS})..."
+        setsid bash "$RDP_CAPTURAS" </dev/null >/dev/null 2>&1 &
+    else
+        warn "No se encuentra 1e-ModoRDPcapturas.sh: sin registro de actividad."
+    fi
 fi
 
 # ─────────────── Verificar script ──────

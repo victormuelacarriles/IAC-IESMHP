@@ -51,6 +51,7 @@ SCRIPT_LIVECD="${RAIZDISTRO}/1-SetupLiveCD.sh"
 SCRIPT_MODORDP="${RAIZDISTRO}/1b-ModoRDP.sh"    # modo RDP (cliente ligero), tecla «R»: parte rápida (Remmina)
 SCRIPT_MODORDP_RESTO="${RAIZDISTRO}/1c-ModoRDPresto.sh"   # modo RDP: resto (SSH, desinstalar)
 SCRIPT_MODORDP_USUARIO="${RAIZDISTRO}/1d-ModoRDPusuario.sh"   # modo RDP: usuario del dominio → Remmina a su equipo
+SCRIPT_MODORDP_CAPTURAS="${RAIZDISTRO}/1e-ModoRDPcapturas.sh" # modo RDP: capturas de pantalla al NAS
 SCRIPT_CHROOT="${RAIZDISTRO}/2-SetupSOdesdeLiveCD.sh"
 SCRIPT_PRIMERINICIO="${RAIZDISTRO}/3-SetupPrimerInicio.sh"
 SCRIPT_COMPROBACIONES="${RAIZDISTRO}/4-Comprobaciones.sh"
@@ -69,6 +70,16 @@ URL_USUARIOS_EQUIPOS="${GITRAW}/${DISTRO}/utilesUbuntuControl/homeAlumno/Enciend
 # ── Dominio (Directorio Activo) ──────────────────────────────────────────────
 DOMINIO_AD="iesmhp.local"
 DCS_AD="10.0.1.48 10.0.1.54"  # controladores de dominio, en orden de preferencia
+DOMINIO_NETBIOS_AD="IESMHP"   # para CIFS se prueba primero este y luego DOMINIO_AD
+
+# ── Modo RDP: capturas de pantalla en el NAS (1e-ModoRDPcapturas.sh) ─────────
+# El NAS está en la .253 de la red del equipo (10.0.32.253, 10.0.72.253...) o,
+# si ahí no responde por SMB (445), en NAS_IP_RESPALDO.
+NAS_OCTETO="253"
+NAS_IP_RESPALDO="10.0.1.100"
+NAS_RUTA_CAPTURAS="PruebaRapidosX3/Actividad/Capturas"   # \\NAS\PruebaRapidosX3\Actividad\Capturas
+CAPTURAS_INTERVALO=30         # segundos entre capturas (solo con una conexión de Remmina abierta)
+FICHERO_CRED_MODORDP="/run/iac-modordp/credenciales"     # 1d lo escribe, 1e lo lee y lo borra
 
 # ── Redes y proxy por aula ───────────────────────────────────────────────────
 # Tercer octeto que identifica cada aula y proxy apt correspondiente. Se

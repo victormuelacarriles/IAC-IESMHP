@@ -25,6 +25,9 @@
 #       matriz usuario → equipo/IP del proyecto; FICHERO_USUARIOS_EQUIPOS).
 #    4. Rehace las conexiones de Remmina: una por equipo asignado (en lugar de
 #       la genérica «10.0.32.X-CAMBIAME!») y, con un solo equipo, la abre.
+#    5. (v1.2) Deja usuario y contraseña en FICHERO_CRED_MODORDP (/run, tmpfs,
+#       solo root, formato credentials= de mount.cifs) para que
+#       1e-ModoRDPcapturas.sh monte el NAS con ellas; 1e lo lee y lo borra.
 #
 #  Sin terminal → no pregunta: abre Remmina con la conexión genérica de 1b.
 #  La contraseña NUNCA se escribe en el log ni pasa por la línea de comandos.
@@ -33,7 +36,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.1-20261214"   # 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar
+VERSIONSCRIPT="1.2-20261214"   # 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar; 1.2: credenciales para 1e (capturas)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -44,6 +47,7 @@ DOMINIO_AD="${DOMINIO_AD:-iesmhp.local}"
 DCS_AD="${DCS_AD:-10.0.1.48 10.0.1.54}"
 FICHERO_USUARIOS_EQUIPOS="${FICHERO_USUARIOS_EQUIPOS:-${RAIZSCRIPTS}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py}"
 URL_USUARIOS_EQUIPOS="${URL_USUARIOS_EQUIPOS:-${GITRAW}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py}"
+FICHERO_CRED_MODORDP="${FICHERO_CRED_MODORDP:-/run/iac-modordp/credenciales}"
 
 # Mismos datos RDP que 1b-ModoRDP.sh (credenciales de gnome-remote-desktop de
 # los equipos del aula; luego el alumno entra en GDM con su usuario).
@@ -136,12 +140,13 @@ carga_matriz() {
     _al_log "No se pudo obtener la lista de equipos ($FICHERO_USUARIOS_EQUIPOS ni $URL_USUARIOS_EQUIPOS)."
     return 1
 }
-# Filas activas (no comentadas) de un usuario → «EQUIPO|IP|Nombre real», sin repetir equipo.
+# Filas activas (no comentadas) de un usuario → «EQUIPO|IP|usuario|Nombre real»,
+# sin repetir equipo. «usuario» tal y como está en la lista (SMRV08, vmuela).
 equipos_de() {
     awk -F'"' -v u="${1,,}" '
         /^[[:space:]]*\[[[:space:]]*"/ && tolower($2) == u && !visto[$4]++ {
             nombre = $10; gsub(/[[:space:]]+/, " ", nombre); sub(/ $/, "", nombre)
-            print $4 "|" $6 "|" nombre
+            print $4 "|" $6 "|" $2 "|" nombre
         }' "$MATRIZ"
 }
 
@@ -311,7 +316,7 @@ while true; do
     di "\n  Comprobando en el dominio ${DOMINIO_AD}..."
     RES="$(printf '%s' "$PASS" | python3 -c "$PY_BIND" "${USUARIO}@${DOMINIO_AD}" "${SERVIDORES[@]}" 2>&1)"
     RC=$?
-    PASS=""; unset PASS
+    (( RC == 0 )) || PASS=""   # si vale, se guarda para 1e (capturas en el NAS)
     _al_log "Comprobación de ${USUARIO}: código $RC — $RES"
     case $RC in
         0) ;;
@@ -323,17 +328,28 @@ while true; do
 
     if ! carga_matriz; then
         AVISO="No se pudo obtener la lista de equipos del aula (¿aún sin red?). Inténtalo de nuevo en un momento."
-        sleep 3; continue
+        PASS=""; sleep 3; continue
     fi
     mapfile -t EQUIPOS < <(equipos_de "$USUARIO")
     if (( ${#EQUIPOS[@]} == 0 )); then
         AVISO="${USUARIO} es un usuario correcto, pero no tiene ningún equipo del aula asignado. Avisa al profesor."
-        continue
+        PASS=""; continue
     fi
     break
 done
 
 NOMBRE_REAL="${EQUIPOS[0]##*|}"
+IFS='|' read -r _ _ USUARIO _ <<<"${EQUIPOS[0]}"   # como en la lista (SMRV08)
+
+# Credenciales para 1e-ModoRDPcapturas.sh (montar el NAS con este usuario).
+# printf es interno de bash: la contraseña no sale en `ps`. mv = 1e nunca lee
+# un fichero a medias.
+install -d -m 700 "$(dirname "$FICHERO_CRED_MODORDP")"
+( umask 077
+  printf 'username=%s\npassword=%s\n' "$USUARIO" "$PASS" > "${FICHERO_CRED_MODORDP}.tmp" \
+      && mv -f "${FICHERO_CRED_MODORDP}.tmp" "$FICHERO_CRED_MODORDP" )
+PASS=""; unset PASS
+_al_log "Credenciales de ${USUARIO} para las capturas en ${FICHERO_CRED_MODORDP}."
 cabecera
 di ""
 log "Usuario ${USUARIO} (${NOMBRE_REAL}) validado en ${DOMINIO_AD}."

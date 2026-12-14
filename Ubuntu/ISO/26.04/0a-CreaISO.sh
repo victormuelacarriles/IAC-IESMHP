@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.4-20261214"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d)
+VERSIONSCRIPT="1.5-20261214"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -32,6 +32,7 @@ WALLPAPER_PNG="${4:-${SCRIPT_DIR}/imagenesIES/FondoIES-Ubuntu.png}"
 RDP_SCRIPT="${SCRIPT_DIR}/1b-ModoRDP.sh"
 RDP_RESTO_SCRIPT="${SCRIPT_DIR}/1c-ModoRDPresto.sh"
 RDP_USUARIO_SCRIPT="${SCRIPT_DIR}/1d-ModoRDPusuario.sh"
+RDP_CAPTURAS_SCRIPT="${SCRIPT_DIR}/1e-ModoRDPcapturas.sh"
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
 
@@ -105,6 +106,7 @@ check_inputs() {
     [[ -f "$RDP_SCRIPT" ]] || err "No se encuentra el script del modo RDP: ${RDP_SCRIPT}"
     [[ -f "$RDP_RESTO_SCRIPT" ]] || err "No se encuentra el script del modo RDP: ${RDP_RESTO_SCRIPT}"
     [[ -f "$RDP_USUARIO_SCRIPT" ]] || err "No se encuentra el script del modo RDP: ${RDP_USUARIO_SCRIPT}"
+    [[ -f "$RDP_CAPTURAS_SCRIPT" ]] || err "No se encuentra el script del modo RDP: ${RDP_CAPTURAS_SCRIPT}"
     [[ -f "$COMUN_SH" ]]   || err "No se encuentra comun.sh: ${COMUN_SH}"
     [[ -f "$AUTORIZADOS_TXT" ]] || warn "No se encuentra ${AUTORIZADOS_TXT} (claves SSH del modo RDP)."
 }
@@ -250,6 +252,12 @@ actualizar_paquetes_squashfs() {
             || { desmontar_chroot; err "apt-get full-upgrade falló en el chroot (capa a medio actualizar: no se genera la ISO)."; }
         "${en_chroot[@]}" apt-get "${apt_opts[@]}" autoremove --purge </dev/null || true
 
+        # cifs-utils para 1e-ModoRDPcapturas.sh (montar el NAS en modo RDP): así
+        # no depende de instalarlo por red en el aula. No fatal si falla.
+        "${en_chroot[@]}" apt-get "${apt_opts[@]}" install cifs-utils </dev/null \
+            && log "  cifs-utils incluido en la ISO (capturas modo RDP)" \
+            || warn "  No se pudo incluir cifs-utils (1e lo instalará por red si hace falta)"
+
         [[ ${#kernel_pkgs[@]} -gt 0 ]] && "${en_chroot[@]}" apt-mark unhold "${kernel_pkgs[@]}" >/dev/null
     fi
 
@@ -334,11 +342,12 @@ customize_squashfs() {
     # sin esperar a la red) y, tras clonar, el 1c-ModoRDPresto.sh del repo; si no
     # hay GitHub o el clonado falla, usa esta copia de 1c. Ambos cargan comun.sh
     # de su misma carpeta; 1b toma de ahí Autorizados.txt (claves SSH de root).
-    log "Copiando 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + 1d-ModoRDPusuario.sh + comun.sh + Autorizados.txt a /iac-iesmhp/ del Live"
+    log "Copiando 1b/1c/1d/1e-ModoRDP*.sh + comun.sh + Autorizados.txt a /iac-iesmhp/ del Live"
     install -d -m 755 "${SQUASHFS_DIR}/iac-iesmhp"
     install -m 755 "${RDP_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1b-ModoRDP.sh"
     install -m 755 "${RDP_RESTO_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1c-ModoRDPresto.sh"
     install -m 755 "${RDP_USUARIO_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1d-ModoRDPusuario.sh"
+    install -m 755 "${RDP_CAPTURAS_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1e-ModoRDPcapturas.sh"
     install -m 644 "${COMUN_SH}"   "${SQUASHFS_DIR}/iac-iesmhp/comun.sh"
     if [[ -f "${AUTORIZADOS_TXT}" ]]; then
         install -m 644 "${AUTORIZADOS_TXT}" "${SQUASHFS_DIR}/iac-iesmhp/Autorizados.txt"

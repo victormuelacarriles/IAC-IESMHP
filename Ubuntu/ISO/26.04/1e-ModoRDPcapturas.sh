@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  1e-ModoRDPcapturas.sh  —  Modo RDP: registro de actividad del examen al NAS
+#
+#  Equipos del aula (propiedad del centro) usados como cliente ligero RDP para
+#  una prueba supervisada (carpeta del NAS «PruebaRapidosX3/Actividad»). Este
+#  script guarda en el NAS una imagen de la pantalla del examen cada pocos
+#  segundos, en la subcarpeta del usuario que se ha identificado en 1d. Es el
+#  equivalente a un software de aula/proctoring: lo administra el propietario
+#  del equipo, no es oculto (1d ya muestra en el terminal el usuario y su
+#  equipo) y solo funciona mientras hay una conexión RDP de examen abierta.
+#
+#  Arranque: lo lanza 0b-Github.sh (o 1-SetupLiveCD.sh) en modo RDP JUSTO tras
+#  clonar/actualizar el repo —lo primero que corre por detrás, antes de 1c—,
+#  con setsid (fuera del terminal) y en paralelo a la pregunta de 1d.
+#
+#  Pasos:
+#    1. Asegura cifs-utils (mount.cifs). Si la ISO no lo trae, lo instala
+#       (espera el lock de dpkg: 1c instala/purga a la vez).
+#    2. Concede de antemano, en el almacén de permisos del usuario del Live, el
+#       permiso de captura del portal (si no, GNOME 50/Wayland lo pide la 1ª
+#       vez con un diálogo que nadie contestaría).
+#    3. Espera las credenciales que 1d deja en FICHERO_CRED_MODORDP (/run, solo
+#       root) al validar al usuario; las lee y borra el fichero.
+#    4. Localiza el NAS: la .NAS_OCTETO (253) de la red del equipo (10.0.32.x →
+#       10.0.32.253; 10.0.72.x → 10.0.72.253) o, si no responde por SMB (445),
+#       NAS_IP_RESPALDO (10.0.1.100).
+#    5. Monta //NAS/PruebaRapidosX3/Actividad/Capturas con ese usuario del
+#       dominio (solo root) y crea la subcarpeta <usuario>.
+#    6. Cada CAPTURAS_INTERVALO s, SI Remmina tiene una conexión RDP abierta,
+#       captura la pantalla completa y la sube como
+#       <usuario>/AAAA-MM-DD_HH-MM-SS_<IP del equipo>.png.
+#
+#  Headless: nunca pregunta nada. Si el NAS o el montaje fallan, reintenta cada
+#  minuto; si se pierde el montaje, lo rehace. Corre hasta que se apaga el
+#  equipo. Sin salida en pantalla; todo al log.
+#  Log: /var/log/IAC-IESMHP/Ubuntu/1e-ModoRDPcapturas.sh.log. Como root.
+# =============================================================================
+set -uo pipefail
+
+VERSIONSCRIPT="1.0-20261214"
+
+_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "$_DIR/comun.sh"
+
+# Valores por defecto por si se carga un comun.sh antiguo (copia de la ISO).
+DOMINIO_AD="${DOMINIO_AD:-iesmhp.local}"
+DOMINIO_NETBIOS_AD="${DOMINIO_NETBIOS_AD:-IESMHP}"
+NAS_OCTETO="${NAS_OCTETO:-253}"
+NAS_IP_RESPALDO="${NAS_IP_RESPALDO:-10.0.1.100}"
+NAS_RUTA_CAPTURAS="${NAS_RUTA_CAPTURAS:-PruebaRapidosX3/Actividad/Capturas}"
+CAPTURAS_INTERVALO="${CAPTURAS_INTERVALO:-30}"
+FICHERO_CRED_MODORDP="${FICHERO_CRED_MODORDP:-/run/iac-modordp/credenciales}"
+
+DIR_RUN="$(dirname "$FICHERO_CRED_MODORDP")"   # /run/iac-modordp (700, root)
+PUNTO="${DIR_RUN}/nas"                          # punto de montaje del NAS
+
+LOG1E="${RAIZLOG}/1e-ModoRDPcapturas.sh.log"
+mkdir -p "$RAIZLOG"
+exec >>"$LOG1E" 2>&1 </dev/null
+log()  { echo "$(date '+%F %T') [+] $*"; }
+warn() { echo "$(date '+%F %T') [!] $*"; }
+
+[[ $EUID -eq 0 ]] || { warn "Hay que ejecutarlo como root."; exit 1; }
+install -d -m 700 "$DIR_RUN" "$PUNTO"
+
+# Una sola instancia (0b y 1-SetupLiveCD.sh podrían lanzarlo los dos).
+exec 9>"${DIR_RUN}/1e.lock"
+if ! flock -n 9; then
+    log "Ya hay otro 1e-ModoRDPcapturas.sh en marcha: salgo."
+    exit 0
+fi
+log "=== 1e-ModoRDPcapturas.sh (vs$VERSIONSCRIPT) iniciado (PID $$) ==="
+
+# ── Usuario del Live y ejecución dentro de su sesión gráfica (como 1b/1d) ─────
+USUARIO_LIVE="${SUDO_USER:-ubuntu}"
+[[ "$USUARIO_LIVE" == "root" ]] && USUARIO_LIVE="ubuntu"
+getent passwd "$USUARIO_LIVE" >/dev/null || { warn "No existe el usuario del Live '$USUARIO_LIVE'."; exit 1; }
+UID_LIVE="$(id -u "$USUARIO_LIVE")"
+RUNDIR="/run/user/${UID_LIVE}"
+como_usuario() {
+    local wl
+    wl="$(cd "$RUNDIR" 2>/dev/null && ls -1 wayland-? 2>/dev/null | head -n1 || true)"
+    runuser -u "$USUARIO_LIVE" -- env \
+        XDG_RUNTIME_DIR="$RUNDIR" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=${RUNDIR}/bus" \
+        DISPLAY=":0" ${wl:+WAYLAND_DISPLAY="$wl"} \
+        "$@"
+}
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 1. cifs-utils
+# ═════════════════════════════════════════════════════════════════════════════
+asegura_cifs() {
+    command -v mount.cifs >/dev/null 2>&1 && return 0
+    log "Instalando cifs-utils (la ISO no lo trae)..."
+    local apt=(apt-get -y -q -o DPkg::Lock::Timeout=600)
+    DEBIAN_FRONTEND=noninteractive "${apt[@]}" install cifs-utils \
+        || { DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=600 update || true
+             DEBIAN_FRONTEND=noninteractive "${apt[@]}" install cifs-utils || true; }
+    command -v mount.cifs >/dev/null 2>&1 && { log "cifs-utils instalado."; return 0; }
+    warn "No se pudo instalar cifs-utils."; return 1
+}
+asegura_cifs || true
+modprobe cifs 2>/dev/null || true
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 2. Permiso de captura del portal, concedido de antemano (sin diálogo)
+#    Tabla «screenshot», app «» (procesos no aislados): permission ['yes'].
+# ═════════════════════════════════════════════════════════════════════════════
+PS_DEST=org.freedesktop.impl.portal.PermissionStore
+PS_PATH=/org/freedesktop/impl/portal/PermissionStore
+concede_permiso_captura() {
+    como_usuario gdbus call --session --dest "$PS_DEST" --object-path "$PS_PATH" \
+        --method "${PS_DEST}.SetPermission" screenshot true screenshot '' "['yes']" \
+        >/dev/null 2>&1
+}
+concede_permiso_captura && log "Permiso de captura concedido en el almacén de permisos." \
+    || warn "No se pudo preconceder el permiso de captura (se reintenta antes de cada una)."
+
+# Script Python que captura por el portal (no interactivo). Code 0 = ok.
+PY_CAPTURA='
+import os, sys
+from gi.repository import Gio, GLib
+destino = sys.argv[1]
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+token = "iac%d" % os.getpid()
+ruta = "/org/freedesktop/portal/desktop/request/%s/%s" % (bus.get_unique_name()[1:].replace(".", "_"), token)
+bucle = GLib.MainLoop(); res = {}
+def respuesta(c, s, p, i, sg, pr):
+    res["r"], res["d"] = pr.unpack(); bucle.quit()
+bus.signal_subscribe("org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request",
+                     "Response", ruta, None, Gio.DBusSignalFlags.NO_MATCH_RULE, respuesta)
+bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch",
+              GLib.Variant("(s)", ("type=\x27signal\x27,interface=\x27org.freedesktop.portal.Request\x27,path=\x27%s\x27" % ruta,)),
+              None, Gio.DBusCallFlags.NONE, -1, None)
+bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+              "org.freedesktop.portal.Screenshot", "Screenshot",
+              GLib.Variant("(sa{sv})", ("", {"handle_token": GLib.Variant("s", token),
+                                             "interactive": GLib.Variant("b", False),
+                                             "modal": GLib.Variant("b", False)})),
+              GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, -1, None)
+def agotado():
+    try:
+        bus.call_sync("org.freedesktop.portal.Desktop", ruta, "org.freedesktop.portal.Request",
+                      "Close", None, None, Gio.DBusCallFlags.NONE, -1, None)
+    except GLib.Error: pass
+    res["r"] = 99; bucle.quit()
+GLib.timeout_add_seconds(8, agotado)
+bucle.run()
+r = res.get("r"); d = res.get("d") or {}
+if r == 0 and "uri" in d:
+    sys.stdout.write(d["uri"]); sys.exit(0)
+sys.stderr.write("portal respuesta=%s" % r); sys.exit(1)
+'
+# Hace una captura en $1 (ruta local). El portal la escribe en el home del
+# usuario del Live y devuelve su URI; se mueve a $1.
+captura_en() {
+    local destino="$1" uri origen tmp
+    concede_permiso_captura
+    tmp="$(como_usuario python3 -I -c "$PY_CAPTURA" x 2>>"$LOG1E")" || return 1
+    uri="$tmp"
+    origen="${uri#file://}"; origen="$(python3 -c 'import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.argv[1]))' "$origen")"
+    [[ -f "$origen" ]] || { warn "El portal no dejó el fichero ($uri)."; return 1; }
+    mv -f "$origen" "$destino" 2>/dev/null || { cp -f "$origen" "$destino" && rm -f "$origen"; }
+    [[ -f "$destino" ]]
+}
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 3. Credenciales que deja 1d (usuario validado)
+# ═════════════════════════════════════════════════════════════════════════════
+CRED_USUARIO=""; CRED_PASS=""
+lee_credenciales() {
+    [[ -s "$FICHERO_CRED_MODORDP" ]] || return 1
+    local u p
+    u="$(sed -n 's/^username=//p' "$FICHERO_CRED_MODORDP" | head -n1)"
+    p="$(sed -n 's/^password=//p' "$FICHERO_CRED_MODORDP" | head -n1)"
+    rm -f "$FICHERO_CRED_MODORDP"
+    [[ -n "$u" && -n "$p" ]] || { warn "Credenciales incompletas: se descartan."; return 1; }
+    CRED_USUARIO="$u"; CRED_PASS="$p"
+    log "Credenciales recibidas de 1d: usuario ${CRED_USUARIO}."
+    return 0
+}
+log "Esperando a que 1d valide a un usuario..."
+until lee_credenciales; do sleep 2; done
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 4. NAS: .253 de la red del equipo, o el de respaldo
+# ═════════════════════════════════════════════════════════════════════════════
+responde_smb() { timeout 3 bash -c "exec 3<>/dev/tcp/$1/445" 2>/dev/null; }
+ip_local() { hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^10\.' | head -n1; }
+busca_nas() {
+    local ip red
+    ip="$(ip_local)"
+    if [[ "$ip" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\. ]]; then
+        red="${BASH_REMATCH[1]}"
+        if responde_smb "${red}.${NAS_OCTETO}"; then echo "${red}.${NAS_OCTETO}"; return 0; fi
+    fi
+    if responde_smb "$NAS_IP_RESPALDO"; then echo "$NAS_IP_RESPALDO"; return 0; fi
+    return 1
+}
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 5. Montaje CIFS del recurso de capturas
+# ═════════════════════════════════════════════════════════════════════════════
+montado() { mountpoint -q "$PUNTO"; }
+monta_nas() {
+    local nas="$1" dom cred
+    montado && return 0
+    cred="$(mktemp "${DIR_RUN}/cred.XXXXXX")"
+    ( umask 077; printf 'username=%s\npassword=%s\n' "$CRED_USUARIO" "$CRED_PASS" > "$cred" )
+    local base="//${nas}/${NAS_RUTA_CAPTURAS%%/*}"            # //NAS/PruebaRapidosX3
+    local resto="${NAS_RUTA_CAPTURAS#*/}"                     # Actividad/Capturas
+    for dom in "$DOMINIO_NETBIOS_AD" "$DOMINIO_AD" ""; do
+        if mount -t cifs "$base" "$PUNTO" \
+                -o "credentials=${cred},${dom:+domain=${dom},}uid=0,gid=0,file_mode=0600,dir_mode=0700,vers=3.0,nobrl" \
+                2>>"$LOG1E"; then
+            rm -f "$cred"
+            log "NAS montado: ${base} (dominio '${dom:-—}')."
+            DIR_CAPTURAS="${PUNTO}/${resto}/${CRED_USUARIO}"
+            mkdir -p "$DIR_CAPTURAS" 2>>"$LOG1E" \
+                || { warn "No se pudo crear ${resto}/${CRED_USUARIO} en el NAS."; umount -l "$PUNTO" 2>/dev/null; return 1; }
+            log "Subcarpeta de capturas: ${resto}/${CRED_USUARIO}"
+            return 0
+        fi
+    done
+    rm -f "$cred"
+    warn "No se pudo montar ${base} con el usuario ${CRED_USUARIO}."
+    return 1
+}
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 6. Bucle: captura mientras haya una conexión RDP de Remmina abierta
+# ═════════════════════════════════════════════════════════════════════════════
+remmina_conectado() {
+    ss -Htnp state established '( dport = :3389 )' 2>/dev/null | grep -q '"remmina"'
+}
+
+DIR_CAPTURAS=""
+NAS=""
+log "Entrando en el bucle de capturas (cada ${CAPTURAS_INTERVALO}s con examen abierto)."
+while true; do
+    # Si 1d validó a otro usuario, cambiar de credenciales y remontar.
+    if lee_credenciales; then
+        montado && umount -l "$PUNTO" 2>/dev/null || true
+        NAS=""
+    fi
+    if [[ -z "$NAS" ]] || ! montado; then
+        if NAS="$(busca_nas)"; then
+            monta_nas "$NAS" || { NAS=""; sleep 60; continue; }
+        else
+            warn "No se encuentra el NAS (.${NAS_OCTETO} ni ${NAS_IP_RESPALDO}). Reintento en 60 s."
+            sleep 60; continue
+        fi
+    fi
+    if remmina_conectado; then
+        destino="${DIR_CAPTURAS}/$(date '+%Y-%m-%d_%H-%M-%S')_$(ip_local).png"
+        if captura_en "$destino"; then
+            log "Captura guardada: $(basename "$destino")"
+        else
+            warn "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."
+        fi
+    fi
+    sleep "$CAPTURAS_INTERVALO"
+done
