@@ -15,7 +15,7 @@
 # =============================================================================
 set -e
 
-VERSIONSCRIPT="23.6-20261201-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada; 23.6: RDP = 1b + 1c
+VERSIONSCRIPT="23.7-20261214-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada; 23.6: RDP = 1b + 1c; 23.7: RDP = 1b, 1d (pregunta) a la vez que 1c (por detrás)
 
 # Variables comunes del proyecto (REPO, GITREPO, DISTRO, RAIZSCRIPTS, RAIZLOG,
 # versionDISTRO...). Único punto de definición: comun.sh (mismo directorio).
@@ -223,6 +223,7 @@ if [ "$MODO" = "RDP" ]; then
     }
     SCRIPT_RDP="$(_busca "${SCRIPT_MODORDP:-}" 1b-ModoRDP.sh || true)"
     SCRIPT_RDP_RESTO="$(_busca "${SCRIPT_MODORDP_RESTO:-}" 1c-ModoRDPresto.sh || true)"
+    SCRIPT_RDP_USUARIO="$(_busca "${SCRIPT_MODORDP_USUARIO:-}" 1d-ModoRDPusuario.sh || true)"
     if [ -z "$SCRIPT_RDP" ]; then
         echorojo "No se encuentra 1b-ModoRDP.sh (ni en el repo ni en la ISO). Detenemos."
         sleep 1000 && exit 1
@@ -230,12 +231,21 @@ if [ "$MODO" = "RDP" ]; then
     echoverde "Modo RDP: no se toca ningún disco. Lanzando $SCRIPT_RDP"
     _rc=0
     bash "$SCRIPT_RDP" </dev/null || _rc=$?
-    if [ -n "$SCRIPT_RDP_RESTO" ]; then
-        echoverde "Resto del modo RDP: $SCRIPT_RDP_RESTO"
-        bash "$SCRIPT_RDP_RESTO" </dev/null || echoamarillo "1c-ModoRDPresto.sh terminó con error."
+    # Como en 0b-Github.sh: 1d (pregunta el usuario del dominio y abre Remmina)
+    # en segundo plano, por /dev/tty; 1c por detrás con su salida solo en su
+    # log; al final se espera a 1d.
+    _pid1d=""
+    if [ -n "$SCRIPT_RDP_USUARIO" ]; then
+        echoverde "Pidiendo el usuario del dominio: $SCRIPT_RDP_USUARIO (el resto, por detrás)"
+        bash "$SCRIPT_RDP_USUARIO" </dev/null >/dev/null 2>&1 &
+        _pid1d=$!
     else
-        echoamarillo "No se encuentra 1c-ModoRDPresto.sh: sin SSH ni desinstalación."
+        echoamarillo "No se encuentra 1d-ModoRDPusuario.sh: Remmina con la conexión genérica."
     fi
+    if [ -n "$SCRIPT_RDP_RESTO" ]; then
+        bash "$SCRIPT_RDP_RESTO" </dev/null >/dev/null 2>&1 || true
+    fi
+    [ -n "$_pid1d" ] && { wait "$_pid1d" || true; }
     exit "$_rc"
 fi
 

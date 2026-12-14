@@ -5,8 +5,11 @@
 #  nada en disco). Lo lanza 0b-Github.sh nada más pulsar «R» (copia de la ISO,
 #  /iac-iesmhp/, sin esperar a la red ni a GitHub), o 1-SetupLiveCD.sh si se
 #  pulsa «R» en la 2ª pregunta (justo antes de borrar).
-#  Solo hace lo que es rápido y no necesita red; lo lento (SSH, desinstalar
-#  LibreOffice y navegadores) lo hace después 1c-ModoRDPresto.sh.
+#  Solo hace lo que es rápido y no necesita red. Después, A LA VEZ:
+#    - 1d-ModoRDPusuario.sh pregunta el usuario del dominio y abre Remmina
+#      con SU equipo (v2.1: Remmina ya no se abre aquí);
+#    - por detrás, sin salida en el terminal, red, clonado y 1c-ModoRDPresto.sh
+#      (SSH, desinstalar LibreOffice y navegadores).
 #
 #  Pasos (en este orden):
 #    1. Comprueba Remmina + plugin RDP (vienen en el Live de 26.04; solo si
@@ -16,7 +19,7 @@
 #         - UNA conexión «10.0.32.X-CAMBIAME!» con destino 10.0.32.X (la X se
 #           deja LITERAL: el alumno pone el último octeto de su equipo),
 #           usuario ubuntu / contraseña ubuntu, a pantalla completa.
-#    3. Lanza Remmina en la sesión gráfica (si la hay).
+#    3. (v2.1) Ya no lanza Remmina: lo abre 1d-ModoRDPusuario.sh.
 #    4. Bloquea la administración del equipo al usuario del Live:
 #         - contraseña ALEATORIA (guardada solo en /root, 600; no se muestra)
 #         - fuera del grupo sudo, sin el NOPASSWD de casper, sin credenciales
@@ -36,7 +39,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="2.0-20261201"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh)
+VERSIONSCRIPT="2.1-20261214"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -192,14 +195,9 @@ if [[ $HAY_SESION -eq 1 ]]; then
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 3. Lanzar Remmina (solo si hay sesión gráfica; si no, se sigue igual)
+# 3. Remmina NO se lanza aquí (v2.1): lo abre 1d-ModoRDPusuario.sh cuando el
+#    alumno se identifica (o con la conexión genérica si no hay terminal).
 # ═════════════════════════════════════════════════════════════════════════════
-if [[ $HAY_SESION -eq 1 ]]; then
-    log "Lanzando Remmina..."
-    como_usuario setsid -f remmina </dev/null >/dev/null 2>&1 \
-        && log "Remmina lanzado en la sesión de $USUARIO_LIVE." \
-        || warn "No se pudo lanzar Remmina."
-fi
 
 # ═════════════════════════════════════════════════════════════════════════════
 # 4. Quitar al usuario del Live cualquier forma de administrar el equipo

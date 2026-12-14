@@ -25,7 +25,7 @@ Automatización del despliegue de Ubuntu 26.04 Desktop en equipos del IES Miguel
        └── iac-iesmhp-launch.sh    ← autostart GNOME del Live CD, abre terminal
             └── iac-iesmhp-run.sh  ← instalado en el squashfs por 0a-CreaISO.sh
                  └── 0b-Github.sh  ← PRIMERO pregunta el modo (I/R); luego red, hora, clona el repo
-                      ├── [R] 1b-ModoRDP.sh (copia de la ISO, al instante) → 1c-ModoRDPresto.sh (del repo) → 1d-ModoRDPusuario.sh
+                      ├── [R] 1b-ModoRDP.sh (ISO, al instante) → 1d-ModoRDPusuario.sh (ISO, en el terminal) ‖ por detrás: red, clonado, 1c-ModoRDPresto.sh (repo)
                       └── [I] 1-SetupLiveCD.sh     ← particiona discos, monta squashfs capas, prepara chroot
                            └── 2-SetupSOdesdeLiveCD.sh  ← corre DENTRO del chroot, configura el SO instalado
                                 └── [reboot → primer arranque]
@@ -110,10 +110,15 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `0a-CreaISO.sh` v1.3). Pregunta 30 s por `/dev/tty` y muestra la tecla pulsada:
   - `I` o nada → Instalación: red, hora, git, **`openssh-server` + `ubuntu:ubuntu`
     en el Live** (antes en el wrapper), clonado y `1-SetupLiveCD.sh`.
-  - `R` → RDP: lanza **al instante** la copia de la ISO `/iac-iesmhp/1b-ModoRDP.sh`
-    (Remmina viene en el Live: no necesita red); luego red, hora y clonado, y
-    lanza `1c-ModoRDPresto.sh` del repo (`SCRIPT_MODORDP_RESTO`) o, si no se
-    pudo clonar, `/iac-iesmhp/1c-ModoRDPresto.sh`.
+  - `R` → RDP (v1.6, 2026-12-14): lanza **al instante** la copia de la ISO
+    `/iac-iesmhp/1b-ModoRDP.sh` (sin red) y, **en segundo plano**,
+    `/iac-iesmhp/1d-ModoRDPusuario.sh` (pregunta el usuario del dominio por
+    `/dev/tty` y abre Remmina con su equipo). Desde ahí la salida de 0b va
+    **solo a su log** (`exec >>"$LOG0B"`) y sigue por detrás: red, hora,
+    clonado y `1c-ModoRDPresto.sh` del repo (`SCRIPT_MODORDP_RESTO`) o, si no
+    se pudo clonar, `/iac-iesmhp/1c-ModoRDPresto.sh`. Un `trap EXIT` espera a
+    1d antes de salir (si no, el `exec bash` del wrapper competiría por el
+    terminal). Con una ISO sin 1d se lanza el del repo tras clonar.
   - Sin terminal o sin nadie delante → el modo por defecto (compatible headless).
   - **Modo por defecto según la IP** (v1.5): antes de preguntar espera hasta
     10 s a tener IPv4. Si hay una IP **dinámica (DHCP) en `10.0.33.0/24`** →
@@ -124,18 +129,24 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 - En modo RDP la falta de GitHub o un fallo del clonado no abortan.
 
 ### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + 1d-ModoRDPusuario.sh — Live CD como cliente ligero RDP
-- **1b (v2.0) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
+- **Orden (2026-12-14)**: al pulsar R, 1b (rápido) y enseguida **1d pregunta el
+  usuario** mientras **1c va por detrás** (salida solo a log). El alumno no
+  espera a red/clonado/limpieza y, sin nadie delante, la pregunta no retrasa
+  el SSH (regla headless 3).
+- **1b (v2.1) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
   `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
   destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
-  ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa) y lo lanza
-  si hay sesión gráfica. Después bloquea al usuario `ubuntu`: contraseña aleatoria
+  ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa); **ya no
+  lo lanza** (v2.1: lo abre 1d). Después bloquea al usuario `ubuntu`: contraseña aleatoria
   (solo en `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin
   `NOPASSWD` de casper, regla polkit que niega instalar; claves de
   `Autorizados.txt` en `/root/.ssh/authorized_keys`.
-- **1c (v1.1) = resto, lento**: instala/arranca `openssh-server` (`ssh root@IP`
-  con clave), purga LibreOffice y navegadores y, **lo último**, lanza 1d.
+- **1c (v1.2) = resto, lento, por detrás**: instala/arranca `openssh-server`
+  (`ssh root@IP` con clave) y purga LibreOffice y navegadores. **Sin
+  `apt-get autoremove`** (v1.2): corre mientras el alumno usa Remmina y, tras
+  quitar los metapaquetes del escritorio, podría llevarse Remmina o la sesión.
   Ningún fallo es fatal.
-- **1d (v1.0, 2026-12-14) = usuario del dominio → su equipo**: pregunta por
+- **1d (v1.1, 2026-12-14) = usuario del dominio → su equipo**: pregunta por
   `/dev/tty` el usuario del dominio y la contraseña (con asteriscos) y la valida
   con un **bind LDAP simple** `usuario@iesmhp.local` (Python puro, sin `ldap3`
   ni `ldap-utils`) contra `DCS_AD` (`10.0.1.48`, luego `10.0.1.54`); en cada DC
@@ -144,16 +155,17 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `data XXX` del AD, DC inaccesible) o el usuario no tiene equipo, **vuelve a
   preguntar sin fin**. El equipo sale de `DATOS_USUARIOS` de
   `utilesUbuntuControl/homeAlumno/EnciendeAlumno.py` (`FICHERO_USUARIOS_EQUIPOS`;
-  sin repo, se descarga de GitHub). Borra las conexiones de Remmina y crea una
+  se busca **tras validar al usuario**: la del repo si el clonado de detrás ya
+  terminó; si no, se descarga de GitHub; si no hay, avisa y vuelve a
+  preguntar). Borra las conexiones de Remmina y crea una
   por equipo asignado (`EQUIPO (usuario)`, RDP ubuntu/ubuntu de
   gnome-remote-desktop; luego se entra en GDM con el usuario del dominio). Con
   un equipo abre directamente esa conexión; con varios (profesores), la lista.
-  Antes de preguntar cierra la ventana de Remmina (si no hay sesión RDP abierta)
-  para que se vea el terminal. Sin terminal no pregunta (queda la conexión
-  genérica). Va al final para que, sin nadie delante, la espera no bloquee nada.
+  Sin terminal no pregunta: abre Remmina con la conexión genérica.
   La contraseña no va al log ni a la línea de comandos (stdin de python).
-- Los lanza `0b-Github.sh` (1ª pregunta: 1b de la ISO, 1c del repo) o
-  `1-SetupLiveCD.sh` (2ª pregunta: 1b y luego 1c).
+- Los lanza `0b-Github.sh` (1ª pregunta: 1b y 1d de la ISO, 1c del repo) o
+  `1-SetupLiveCD.sh` (2ª pregunta, v23.7: 1b, luego 1d en segundo plano y 1c
+  con la salida a `/dev/null` —ya tiene su log—, y espera a 1d).
 
 ### 1-SetupLiveCD.sh — Particionado e instalación del FS (v23.x-zfs)
 - **Detección de discos**: ignora USB y loop; usa `lsblk -dno NAME,SIZE,TRAN`.

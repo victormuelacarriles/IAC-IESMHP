@@ -3,8 +3,14 @@
 #  1d-ModoRDPusuario.sh  —  Modo RDP: el alumno se identifica con su usuario
 #  del dominio y Remmina queda apuntando a SU equipo Linux del aula.
 #
-#  Lo lanza 1c-ModoRDPresto.sh al FINAL (después de SSH y de desinstalar), así
-#  que, aunque nadie conteste, no bloquea nada de la cadena (headless).
+#  Lo lanzan 0b-Github.sh (o 1-SetupLiveCD.sh) NADA MÁS pulsar «R», justo
+#  después de 1b-ModoRDP.sh, EN SEGUNDO PLANO: él es lo único que se ve en el
+#  terminal (habla por /dev/tty) mientras, por detrás y solo al log, siguen la
+#  red, el clonado y 1c-ModoRDPresto.sh (SSH, desinstalar). Así el alumno no
+#  espera, y sin nadie delante la pregunta no retrasa el SSH (headless).
+#  En el caso de 0b corre la copia de la ISO (/iac-iesmhp/): el repo aún no
+#  está clonado. Por eso la lista de equipos se busca tras validar al usuario:
+#  la del repo si ya está, o se descarga de GitHub.
 #
 #  Pasos:
 #    1. Pregunta en el terminal (/dev/tty) el usuario del dominio y la
@@ -20,14 +26,14 @@
 #    4. Rehace las conexiones de Remmina: una por equipo asignado (en lugar de
 #       la genérica «10.0.32.X-CAMBIAME!») y, con un solo equipo, la abre.
 #
-#  Sin terminal → no pregunta: se queda la conexión genérica de 1b.
+#  Sin terminal → no pregunta: abre Remmina con la conexión genérica de 1b.
 #  La contraseña NUNCA se escribe en el log ni pasa por la línea de comandos.
 #  Log: /var/log/IAC-IESMHP/Ubuntu/1d-ModoRDPusuario.sh.log
 #  Debe ejecutarse como root. Se puede relanzar a mano (sudo bash ...).
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.0-20261214"
+VERSIONSCRIPT="1.1-20261214"   # 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -51,7 +57,7 @@ LOG1D="${RAIZLOG}/1d-ModoRDPusuario.sh.log"
 mkdir -p "$RAIZLOG"
 
 # Toda la salida va a la terminal (fd 3, /dev/tty) y al log por separado, en
-# orden (stdout es el tee de 1c, asíncrono respecto a /dev/tty).
+# orden (stdout, si lo hay, es asíncrono respecto a /dev/tty).
 HAY_TTY=0
 if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
     exec 3<>/dev/tty
@@ -63,16 +69,10 @@ GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; BOLD='\033[1m'; NC='\
 _al_log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG1D"; }
 log()  { printf "${GREEN}[rdp-usuario][+]${NC} %s\n" "$*" >&3; _al_log "[+] $*"; }
 warn() { printf "${YELLOW}[rdp-usuario][!]${NC} %s\n" "$*" >&3; _al_log "[!] $*"; }
-mal()  { printf "\n  ${RED}✗ %s${NC}\n" "$*" >&3; _al_log "[✗] $*"; }
 di()   { printf '%b\n' "$*" >&3; }   # solo pantalla
 
 [[ $EUID -eq 0 ]] || { warn "Hay que ejecutarlo como root."; exit 1; }
 _al_log "=== 1d-ModoRDPusuario.sh (vs$VERSIONSCRIPT) iniciado ==="
-
-if [[ $HAY_TTY -eq 0 ]]; then
-    warn "Sin terminal: no se pregunta el usuario; Remmina queda con la conexión genérica."
-    exit 0
-fi
 
 # ── Usuario del Live y su sesión gráfica (igual que en 1b) ───────────────────
 USUARIO_LIVE="${SUDO_USER:-ubuntu}"
@@ -99,27 +99,43 @@ remmina_conectado() {
     ss -Htnp state established '( dport = :3389 )' 2>/dev/null | grep -q '"remmina"'
 }
 
+if [[ $HAY_TTY -eq 0 ]]; then
+    warn "Sin terminal: no se pregunta el usuario; Remmina con la conexión genérica."
+    if [[ $HAY_SESION -eq 1 ]] && ! pgrep -u "$USUARIO_LIVE" -x remmina >/dev/null; then
+        como_usuario setsid -f remmina </dev/null >/dev/null 2>&1 || warn "No se pudo lanzar Remmina."
+    fi
+    exit 0
+fi
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Matriz usuario → equipo (DATOS_USUARIOS de EnciendeAlumno.py)
 # ═════════════════════════════════════════════════════════════════════════════
-MATRIZ="$FICHERO_USUARIOS_EQUIPOS"
-if [[ ! -s "$MATRIZ" ]]; then
-    MATRIZ="$(mktemp /run/iac-usuarios-equipos.XXXXXX)"
-    trap 'rm -f "$MATRIZ"' EXIT
-    descarga() {   # el Live puede no traer curl: si falta, wget
-        if command -v curl >/dev/null 2>&1; then
-            curl -fsS --max-time 20 -o "$MATRIZ" "$URL_USUARIOS_EQUIPOS"
-        else
-            wget -q --timeout=20 -O "$MATRIZ" "$URL_USUARIOS_EQUIPOS"
-        fi
-    }
-    if ! descarga 2>>"$LOG1D" || [[ ! -s "$MATRIZ" ]]; then
-        warn "Sin la lista de usuarios y equipos ($FICHERO_USUARIOS_EQUIPOS ni $URL_USUARIOS_EQUIPOS):"
-        warn "Remmina queda con la conexión genérica."
-        exit 0
+# Se busca DESPUÉS de validar al usuario: al pulsar «R» quizá aún no hay red
+# ni repo. Primero la del repo (el clonado va por detrás); si no, de GitHub.
+MATRIZ=""
+MATRIZ_TMP=""
+descarga() {   # $1 = destino. El Live puede no traer curl: si falta, wget
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 20 -o "$1" "$URL_USUARIOS_EQUIPOS"
+    else
+        wget -q --timeout=20 -O "$1" "$URL_USUARIOS_EQUIPOS"
     fi
-    log "Lista de usuarios y equipos descargada de GitHub."
-fi
+}
+carga_matriz() {
+    [[ -n "$MATRIZ" && -s "$MATRIZ" ]] && return 0
+    if [[ -s "$FICHERO_USUARIOS_EQUIPOS" ]]; then
+        MATRIZ="$FICHERO_USUARIOS_EQUIPOS"; _al_log "Lista de equipos: $MATRIZ"; return 0
+    fi
+    if [[ -z "$MATRIZ_TMP" ]]; then
+        MATRIZ_TMP="$(mktemp -t iac-usuarios-equipos.XXXXXX)"
+        trap 'rm -f "$MATRIZ_TMP"' EXIT
+    fi
+    if descarga "$MATRIZ_TMP" 2>>"$LOG1D" && [[ -s "$MATRIZ_TMP" ]]; then
+        MATRIZ="$MATRIZ_TMP"; _al_log "Lista de equipos descargada de $URL_USUARIOS_EQUIPOS"; return 0
+    fi
+    _al_log "No se pudo obtener la lista de equipos ($FICHERO_USUARIOS_EQUIPOS ni $URL_USUARIOS_EQUIPOS)."
+    return 1
+}
 # Filas activas (no comentadas) de un usuario → «EQUIPO|IP|Nombre real», sin repetir equipo.
 equipos_de() {
     awk -F'"' -v u="${1,,}" '
@@ -258,14 +274,7 @@ cabecera() {
     di "  └──────────────────────────────────────────────────────┘"
 }
 
-# ═════════════════════════════════════════════════════════════════════════════
-# Remmina: se cierra la ventana principal (si no hay ninguna sesión abierta)
-# para que la terminal con la pregunta quede a la vista.
-# ═════════════════════════════════════════════════════════════════════════════
-if [[ $HAY_SESION -eq 1 ]] && pgrep -u "$USUARIO_LIVE" -x remmina >/dev/null && ! remmina_conectado; then
-    pkill -u "$USUARIO_LIVE" -x remmina 2>/dev/null && _al_log "Ventana de Remmina cerrada para mostrar la pregunta."
-fi
-sleep 1   # que termine de salir lo que 1c mandó por su tee antes de limpiar
+sleep 1   # que termine de salir lo que 0b mandó por su tee antes de limpiar
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Bucle de pregunta: hasta que sea un usuario válido del dominio CON equipo.
@@ -312,6 +321,10 @@ while true; do
         *) AVISO="El dominio no ha aceptado la comprobación: ${RES}"; sleep 3; continue ;;
     esac
 
+    if ! carga_matriz; then
+        AVISO="No se pudo obtener la lista de equipos del aula (¿aún sin red?). Inténtalo de nuevo en un momento."
+        sleep 3; continue
+    fi
     mapfile -t EQUIPOS < <(equipos_de "$USUARIO")
     if (( ${#EQUIPOS[@]} == 0 )); then
         AVISO="${USUARIO} es un usuario correcto, pero no tiene ningún equipo del aula asignado. Avisa al profesor."

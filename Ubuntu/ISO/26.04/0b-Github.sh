@@ -7,15 +7,18 @@
 #    I / nada → Instalación: red, hora, git, SSH del Live, clona el repo y
 #               lanza 1-SetupLiveCD.sh.
 #    R        → RDP: lanza YA la copia de la ISO de 1b-ModoRDP.sh (configura
-#               Remmina, lo lanza y bloquea la administración); después red,
-#               hora y clonado, y lanza 1c-ModoRDPresto.sh (del repo
-#               actualizado o, si no se pudo clonar, el de la ISO).
+#               Remmina y bloquea la administración) y, en segundo plano, la
+#               de 1d-ModoRDPusuario.sh (pregunta el usuario del dominio y abre
+#               Remmina con su equipo): desde ahí lo único que se ve en el
+#               terminal es 1d. Por detrás, solo al log: red, hora, clonado y
+#               1c-ModoRDPresto.sh (del repo o, sin él, el de la ISO). Al
+#               final espera a que 1d termine (v1.6).
 # =============================================================================
 set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.5-20261201-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO)
+VERSIONSCRIPT="1.6-20261214-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO); 1.6: RDP pregunta el usuario (1d) a la vez que el resto
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
@@ -23,6 +26,8 @@ ESPERA_MODO=30
 # en la ISO. El modo RDP usa la del repo si se pudo clonar; si no, esta.
 RDP_EMBEBIDO="/iac-iesmhp/1b-ModoRDP.sh"
 RDP_RESTO_EMBEBIDO="/iac-iesmhp/1c-ModoRDPresto.sh"
+RDP_USUARIO_EMBEBIDO="/iac-iesmhp/1d-ModoRDPusuario.sh"
+PID_1D=""          # 1d-ModoRDPusuario.sh en segundo plano (0b lo espera al salir)
 RDP_RAPIDO_PENDIENTE=0   # 1 = la ISO no traía 1b: se lanza el del repo tras clonar
 REPO_OK=1          # 0 = no se pudo clonar/actualizar el repo (solo tolerado en RDP)
 
@@ -141,11 +146,26 @@ fi
 # Remmina viene en el Live: la copia de 1b-ModoRDP.sh de la ISO lo configura,
 # lo lanza y bloquea la administración sin esperar a la red ni a GitHub. Lo
 # lento (SSH, desinstalar…) lo hace al final 1c-ModoRDPresto.sh.
+# Lanza 1d-ModoRDPusuario.sh en segundo plano (habla por /dev/tty) y, desde
+# ese momento, la salida de 0b (y de lo que lance: 1c) va SOLO al log, para no
+# mezclarse con la pregunta. Al salir (bien o con err) 0b espera a 1d: si no,
+# el wrapper abriría un bash que competiría con 1d por el terminal.
+lanza_1d() {   # $1 = ruta de 1d-ModoRDPusuario.sh
+    log "Pidiendo el usuario del dominio (${1}). El resto sigue por detrás: ${LOG0B}"
+    bash "$1" </dev/null >>"$LOG0B" 2>&1 &
+    PID_1D=$!
+    trap '[[ -n "$PID_1D" ]] && wait "$PID_1D" 2>/dev/null; true' EXIT
+    exec >>"$LOG0B" 2>&1
+}
 if [[ "$MODO" == "RDP" ]]; then
     if [[ -f "$RDP_EMBEBIDO" ]]; then
-        log "Configurando y lanzando Remmina (${RDP_EMBEBIDO})..."
+        log "Configurando Remmina y bloqueando la administración (${RDP_EMBEBIDO})..."
         bash "$RDP_EMBEBIDO" </dev/null || warn "1b-ModoRDP.sh terminó con error ($?)."
-        log "Remmina listo. Ahora el resto (red, GitHub, SSH, desinstalar)…"
+        if [[ -f "$RDP_USUARIO_EMBEBIDO" ]]; then
+            lanza_1d "$RDP_USUARIO_EMBEBIDO"
+        else
+            warn "La ISO no trae ${RDP_USUARIO_EMBEBIDO}: se usará el del repo tras clonarlo."
+        fi
     else
         warn "La ISO no trae ${RDP_EMBEBIDO}: se usará el del repo tras clonarlo."
         RDP_RAPIDO_PENDIENTE=1
@@ -307,10 +327,20 @@ fi
 if [[ "$MODO" == "RDP" && $RDP_RAPIDO_PENDIENTE -eq 1 ]]; then
     RDP_RAPIDO_REPO="$(dirname "$SCRIPT_INSTALL")/1b-ModoRDP.sh"
     if [[ $REPO_OK -eq 1 && -f "$RDP_RAPIDO_REPO" ]]; then
-        log "Configurando y lanzando Remmina (${RDP_RAPIDO_REPO})..."
+        log "Configurando Remmina (${RDP_RAPIDO_REPO})..."
         bash "$RDP_RAPIDO_REPO" </dev/null || warn "1b-ModoRDP.sh terminó con error."
     else
         warn "No hay 1b-ModoRDP.sh ni en la ISO ni en el repo: Remmina sin configurar."
+    fi
+fi
+
+# Modo RDP con una ISO sin 1d: el del repo, ya clonado.
+if [[ "$MODO" == "RDP" && -z "$PID_1D" ]]; then
+    RDP_USUARIO_REPO="$(dirname "$SCRIPT_INSTALL")/1d-ModoRDPusuario.sh"
+    if [[ $REPO_OK -eq 1 && -f "$RDP_USUARIO_REPO" ]]; then
+        lanza_1d "$RDP_USUARIO_REPO"
+    else
+        warn "No hay 1d-ModoRDPusuario.sh: Remmina queda con la conexión genérica."
     fi
 fi
 
