@@ -42,12 +42,17 @@ Automatización del despliegue de Ubuntu 26.04 Desktop en equipos del IES Miguel
 # Instalar dependencias
 sudo apt install xorriso mtools squashfs-tools gdisk -y
 
-# Actualizar el repo y generar la ISO
-cd ~/xIAC-IESMHP/Ubuntu/ISO/26.04
-git reset --hard origin/main && git pull && chmod +x ./0a-CreaISO.sh
+# Actualizar el repo y generar la ISO (antes: commit + push de los cambios)
+cd ~/CopiaGitHub/IAC-IESMHP/Ubuntu/ISO/26.04
+git pull && chmod +x ./0a-CreaISO.sh
 sudo ./0a-CreaISO.sh ~/Descargas/ubuntu-26.04-desktop-amd64.iso 0b-Github.sh ~/Descargas/mi-ubuntu.iso
-# Argumento 4 opcional: ruta a un PNG personalizado como fondo (por defecto FondoIES-Ubuntu-Gris.png)
+# Argumento 4 opcional: ruta a un PNG personalizado como fondo
+# (por defecto imagenesIES/FondoIES-Ubuntu.png)
 ```
+> ⚠ `~/CopiaGitHub/IAC-IESMHP` es la **copia de trabajo** (desde 2026-12-14; antes
+> `~/xIAC-IESMHP`). **No** usar aquí `git reset --hard origin/main`: borra lo que
+> aún no se haya subido. La ISO toma los scripts de esta carpeta, pero el equipo
+> clona de GitHub al arrancar: hay que subir los cambios antes de probarla.
 
 ### Ver logs en el equipo instalado
 ```bash
