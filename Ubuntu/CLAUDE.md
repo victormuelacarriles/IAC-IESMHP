@@ -464,7 +464,7 @@ propiedades (`compression`, `dedup`, `recordsize`, `dedupratio`, feature
 
 Herramientas **manuales del operador**, fuera de la cadena automática, para
 arrancar el Live de instalación desde un **export NFS** del NAS
-(`10.0.72.253` / `10.0.32.253` / `10.0.1.253` en
+(`10.0.72.253` / `10.0.32.253` / `10.0.1.100` en
 `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP`), que contiene el **contenido
 extraído** de la ISO (`casper/`), no el `.iso`. Parámetros de arranque:
 `boot=casper netboot=nfs nfsroot=<servidor:/ruta> ip=dhcp`.

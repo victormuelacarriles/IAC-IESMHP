@@ -49,7 +49,7 @@ Servidores NFS que aparecen en los ficheros:
 |----------|------|------|
 | `10.0.72.253` | `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` | NAS IABD |
 | `10.0.32.253` | `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` | NAS SMRV |
-| `10.0.1.253`  | `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` | NAS Centro |
+| `10.0.1.100`  | `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` | NAS Centro (antes `10.0.1.253`; cambiado el 2026-12-14) |
 | `10.0.72.140` | `/srv/ubuntu-live` | IABD-20 (también es el proxy del aula) |
 
 Para ver qué exporta un servidor: `showmount -e 10.0.72.253`.
