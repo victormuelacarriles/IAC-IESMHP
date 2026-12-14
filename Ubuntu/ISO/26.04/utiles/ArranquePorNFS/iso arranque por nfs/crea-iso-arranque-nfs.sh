@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# crear-iso.sh
-# Genera una ISO arrancable (UEFI con Secure Boot + mensaje de error en BIOS)
-# a partir de la carpeta preparada para el USB (usb-nfs).
+# crea-iso-arranque-nfs.sh  (antes crear-iso.sh)
+# Genera una ISO arrancable por red (NFS) en UEFI (con Secure Boot) y en
+# BIOS/Legacy, a partir de la carpeta preparada para el USB (usb-nfs).
+#
+# 2026-12-14: el GRUB de BIOS ya no es un mínimo que solo muestra un error: es
+# un GRUB i386-pc completo (módulos de grub-pc-bin copiados a la ISO) que lee
+# el mismo boot/grub/grub.cfg y arranca el Live por NFS. En BIOS el Live solo
+# ofrece el modo RDP (lo decide 0b-Github.sh); la instalación exige UEFI.
 #
 # Uso:
 #   ./crear-iso.sh [carpeta] [fichero.iso]
@@ -42,6 +47,9 @@ for d in "$CARPETA"/live/*/; do
     [[ -f "$d/vmlinuz" && -f "$d/initrd" ]] || error "Falta vmlinuz o initrd en $d"
 done
 
+if grep -q 'halt' "$CARPETA/boot/grub/grub.cfg"; then
+    echo "AVISO: grub.cfg contiene 'halt' (¿bloque antiguo que apaga en BIOS?): en BIOS no arrancará." >&2
+fi
 if grep -n 'echo' "$CARPETA/boot/grub/grub.cfg" | LC_ALL=C grep -q '[^ -~]'; then
     echo "AVISO: hay 'echo' con tildes o ñ en grub.cfg; en modo BIOS se verán como '?'." >&2
 fi
@@ -60,12 +68,22 @@ mkfs.vfat -C -n EFI "$TMP/efi.img" "$TAM_KB" >/dev/null
 mmd   -i "$TMP/efi.img" ::/EFI ::/EFI/boot
 mcopy -i "$TMP/efi.img" "$CARPETA"/EFI/boot/* ::/EFI/boot/
 
-# ---------- 3. GRUB de BIOS (solo para mostrar el mensaje de error) ----------
+# ---------- 3. GRUB de BIOS completo (arranca el Live por NFS) ----------
+# Se copian TODOS los módulos i386-pc del sistema (misma versión que la imagen
+# de arranque) para que «normal» cargue lo que pida grub.cfg (linux, gzio...).
+# Configuración embebida: localiza ESTE medio por un fichero marcador único
+# (CD o USB grabado con dd) y fija el prefijo; luego GRUB lee boot/grub/grub.cfg.
 info "Creando el GRUB de BIOS ..."
 mkdir -p "$STAGING/boot/grub/i386-pc"
-grub-mkimage -O i386-pc-eltorito -p /boot/grub \
+cp "$GRUB_BIOS"/*.mod "$GRUB_BIOS"/*.lst "$STAGING/boot/grub/i386-pc/"
+MARCA="nfsboot-$(date +%Y%m%d%H%M%S)-$$"
+: > "$STAGING/boot/grub/$MARCA"
+printf 'search --no-floppy --file --set=root /boot/grub/%s\nset prefix=($root)/boot/grub\n' \
+    "$MARCA" > "$TMP/early.cfg"
+grub-mkimage -O i386-pc-eltorito -p /boot/grub -c "$TMP/early.cfg" \
     -o "$STAGING/boot/grub/i386-pc/eltorito.img" \
-    biosdisk iso9660 part_msdos part_gpt normal configfile test echo sleep halt search
+    biosdisk iso9660 part_msdos part_gpt search search_fs_file normal configfile \
+    linux gzio test echo sleep halt
 
 # ---------- 4. Generar la ISO híbrida ----------
 info "Generando $ISO ..."

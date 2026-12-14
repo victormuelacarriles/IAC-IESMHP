@@ -26,11 +26,9 @@ sudo rm -rf /mnt/nfs
 #Creamos ~/usb-nfs/boot/grub/grub.cfg
 
 if [ "$grub_platform" != "efi" ]; then
-  echo "ERROR: este USB solo funciona en modo UEFI."
-  echo "Desactive el modo Legacy/CSM en la configuración del equipo."
-  echo "El equipo se apagará en 30 segundos."
-  sleep 30
-  halt
+  echo "Arranque BIOS/Legacy: solo estara disponible el modo RDP."
+  echo "Para INSTALAR, active UEFI en la configuracion del equipo."
+  sleep 3
 fi
 
 set timeout=10

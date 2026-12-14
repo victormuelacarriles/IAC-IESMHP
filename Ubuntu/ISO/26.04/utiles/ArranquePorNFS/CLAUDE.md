@@ -22,7 +22,7 @@ NAS (NFS)  10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP
    ┌──────┴──────────────────────────────┬────────────────────────────────────┐
    │ Opción A — grub-nfs-live.sh         │ Opción B — USB/ISO de arranque NFS │
    │ Equipo que YA tiene Linux + SSH.    │ Equipo sin SO o sin acceso SSH.    │
-   │ Se reescribe su GRUB para que el    │ Un USB UEFI pequeño (solo kernel + │
+   │ Se reescribe su GRUB para que el    │ Un USB UEFI/BIOS pequeño (kernel + │
    │ próximo arranque cargue el Live     │ initrd) con un menú de servidores  │
    │ por NFS. Sin USB, en remoto.        │ NFS. Sirve también para la VM.     │
    └─────────────────────────────────────┴────────────────────────────────────┘
@@ -93,7 +93,9 @@ sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsY
   --delete` **solo** si los dos montajes existen y la ISO tiene `casper/vmlinuz` y
   `.disk/info` (protección del 2026-11-30). Muestra `.disk/info` antes y después.
 - **3.** Extrae `EFI/boot`, `.disk/info`, `vmlinuz` e `initrd` de la ISO a `~/usb-nfs`;
-  **conserva** el `grub.cfg` si existe (si no, crea el de la receta, `default=2`);
+  **conserva** el `grub.cfg` si existe (si no, crea el de la receta, `default=2`)
+  salvo el bloque antiguo que apagaba en BIOS, que cambia por el aviso de «solo
+  modo RDP» (v1.1, con copia `grub.cfg.antes-bios-*`);
   genera `~/Descargas/InstalacionDesdeRed-AAAAMMDD.iso` (si ya hay una de ese día,
   añade `-HHMM`).
 - **4.** Comprueba que `vmlinuz`/`initrd` son idénticos (md5) en ISO de red, ISO
@@ -190,9 +192,16 @@ recupera los permisos de ejecución) y lanza `update-grub`. **No** borra
 └── live/img1/{vmlinuz, initrd}                       ← de casper/ del export NFS (montado con vers=3)
 ```
 
-- `grub.cfg` empieza con `if [ "$grub_platform" != "efi" ]`: en modo BIOS
-  muestra un error, espera 30 s y hace `halt`. **El USB solo arranca en UEFI**
-  (con Secure Boot, porque se usan shim y GRUB firmados por Canonical).
+- **Arranca en UEFI y en BIOS/Legacy** (desde 2026-12-14). En UEFI, con Secure
+  Boot (shim y GRUB firmados por Canonical). En BIOS, con un GRUB i386-pc
+  completo que genera `crea-iso-arranque-nfs.sh`; el Live arrancado así **solo
+  ofrece el modo RDP** (lo decide `0b-Github.sh` v1.9; la instalación exige UEFI).
+- `grub.cfg` empieza con `if [ "$grub_platform" != "efi" ]`: en BIOS solo
+  **avisa** («solo estara disponible el modo RDP», 3 s) y sigue con el menú.
+  Antes (hasta 2026-12-14) ese bloque mostraba un error y hacía `halt`:
+  `GeneraISOsYCabina.sh` v1.1 lo sustituye solo en un `~/usb-nfs/boot/grub/grub.cfg`
+  antiguo (deja copia `grub.cfg.antes-bios-*`) y `crea-iso-arranque-nfs.sh`
+  avisa si el `grub.cfg` aún contiene `halt`.
 - Menú: `timeout=10`, `default=0` en el `.md` antiguo (**`default=2` = NAS SMRV** en la receta de 2026-12-01), con 4 entradas (IABD-20, NAS IABD, NAS SMRV,
   NAS Centro). Todas usan el mismo `live/img1` (kernel único).
 - **`.disk/info` es obligatorio**: el `grubx64.efi` firmado de la ISO de Ubuntu
@@ -214,8 +223,13 @@ cabecera lo llama `crear-iso.sh`, su nombre anterior.)
    `grub.cfg` lleva tildes/ñ (en BIOS se ven como `?`).
 2. Copia la carpeta a un temporal (**no modifica la original**).
 3. Crea `efi.img` (FAT, tamaño de `EFI/` + 2 MiB) con `EFI/boot/*` dentro.
-4. Crea un GRUB de BIOS `i386-pc-eltorito` mínimo, **solo para mostrar el
-   mensaje de error** de `grub.cfg` y apagar.
+4. Crea un GRUB de BIOS `i386-pc-eltorito` **completo** (2026-12-14; antes era
+   mínimo, solo para mostrar un error y apagar): copia a la ISO todos los
+   módulos de `/usr/lib/grub/i386-pc` (`*.mod`, `*.lst`) y lleva una
+   configuración embebida que localiza el medio por un fichero marcador único
+   (`boot/grub/nfsboot-<fecha>-<pid>`) y fija `prefix`. Lee el mismo
+   `boot/grub/grub.cfg` que UEFI y arranca el Live por NFS. Probado en QEMU
+   (sin red): SeaBIOS como CD y como USB, y OVMF como USB, cargan el kernel.
 5. `xorriso -as mkisofs`: ISO **híbrida** (CD/DVD o USB grabado con `dd`, Rufus
    en modo DD o balenaEtcher) con MBR de GRUB, El Torito BIOS y `efi.img`
    añadida como partición GPT 2 (`0xef`) para UEFI. Etiqueta `NFSBOOT`. Filtra

@@ -34,7 +34,7 @@
 # =============================================================================
 set -euo pipefail
 
-VERSIONSCRIPT="1.0-20261214"
+VERSIONSCRIPT="1.1-20261214"   # 1.1: ISO de red también en BIOS (solo modo RDP); quita el bloque «halt» del grub.cfg antiguo
 
 # ── Ayuda ────────────────────────────────────────────────────────────────────
 ayuda() { sed -n '3,/^# =====/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0; }
@@ -184,7 +184,7 @@ else
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
-paso "3. ISO de arranque por red (USB pequeño, UEFI)"
+paso "3. ISO de arranque por red (USB pequeño, UEFI + BIOS)"
 # ═════════════════════════════════════════════════════════════════════════════
 mkdir -p "$USBNFS"/{EFI/boot,.disk,boot/grub,live/img1}
 rm -f "$USBNFS/live/img1/vmlinuz" "$USBNFS/live/img1/initrd"
@@ -197,18 +197,28 @@ chmod -R u+w "$USBNFS"
 for f in EFI/boot/bootx64.efi EFI/boot/grubx64.efi .disk/info live/img1/vmlinuz live/img1/initrd; do
     [[ -s "$USBNFS/$f" ]] || fallo "No se extrajo $f de la ISO."
 done
-if [[ -f "$USBNFS/boot/grub/grub.cfg" ]]; then
-    ok "grub.cfg existente se conserva (default: $(grep -m1 '^set default' "$USBNFS/boot/grub/grub.cfg" || echo '?'))."
+# Aviso en BIOS/Legacy (desde 2026-12-14 la ISO de red también arranca en BIOS,
+# pero allí el Live solo ofrece el modo RDP). Sin tildes: en BIOS salen como «?».
+BLOQUE_BIOS='if [ "$grub_platform" != "efi" ]; then
+  echo "Arranque BIOS/Legacy: solo estara disponible el modo RDP."
+  echo "Para INSTALAR, active UEFI en la configuracion del equipo."
+  sleep 3
+fi'
+GCFG="$USBNFS/boot/grub/grub.cfg"
+if [[ -f "$GCFG" ]]; then
+    # grub.cfg antiguo: su bloque «solo UEFI» apaga el equipo en BIOS → se
+    # sustituye por el aviso (copia de seguridad al lado).
+    if grep -q '^if \[ "\$grub_platform" != "efi" \]' "$GCFG" && grep -q 'halt' "$GCFG"; then
+        cp -p "$GCFG" "$GCFG.antes-bios-$(date +%Y%m%d%H%M%S)"
+        { printf '%s\n' "$BLOQUE_BIOS"
+          sed '/^if \[ "\$grub_platform" != "efi" \]; then$/,/^fi$/d' "$GCFG"; } > "$GCFG.nuevo"
+        mv "$GCFG.nuevo" "$GCFG"
+        ok "grub.cfg: quitado el bloque que apagaba en BIOS (copia: $GCFG.antes-bios-*)."
+    fi
+    ok "grub.cfg existente se conserva (default: $(grep -m1 '^set default' "$GCFG" || echo '?'))."
 else
-    aviso "No hay $USBNFS/boot/grub/grub.cfg: se crea el de la receta (default=2, NAS SMRV)."
-    cat > "$USBNFS/boot/grub/grub.cfg" <<'EOF'
-if [ "$grub_platform" != "efi" ]; then
-  echo "ERROR: este USB solo funciona en modo UEFI."
-  echo "Desactive el modo Legacy/CSM en la configuracion del equipo."
-  echo "El equipo se apagara en 30 segundos."
-  sleep 30
-  halt
-fi
+    aviso "No hay $GCFG: se crea el de la receta (default=2, NAS SMRV)."
+    { printf '%s\n' "$BLOQUE_BIOS"; cat <<'EOF'; } > "$GCFG"
 
 set timeout=10
 # 2 = NAS SMRV (10.0.32.253)

@@ -73,7 +73,7 @@ ls -lh /mnt/nas/casper/ | grep -E "vmlinuz|initrd|live.squashfs"
 
 No desmontes `/mnt/iso` todavía: el paso 3 saca de ella el kernel.
 
-## 3. Generar la ISO de arranque por red (USB pequeño, solo UEFI)
+## 3. Generar la ISO de arranque por red (USB pequeño, UEFI + BIOS; en BIOS solo modo RDP)
 
 El USB solo lleva cargador UEFI firmado + `vmlinuz` + `initrd`. El resto lo lee por
 NFS de la cabina. **Kernel e initrd tienen que salir de la misma ISO que hay en la
@@ -100,11 +100,9 @@ Sin tildes en los `echo`: en BIOS saldrían como `?`.
 ```bash
 cat > "$USBNFS/boot/grub/grub.cfg" <<'EOF'
 if [ "$grub_platform" != "efi" ]; then
-  echo "ERROR: este USB solo funciona en modo UEFI."
-  echo "Desactive el modo Legacy/CSM en la configuracion del equipo."
-  echo "El equipo se apagara en 30 segundos."
-  sleep 30
-  halt
+  echo "Arranque BIOS/Legacy: solo estara disponible el modo RDP."
+  echo "Para INSTALAR, active UEFI en la configuracion del equipo."
+  sleep 3
 fi
 
 set timeout=10

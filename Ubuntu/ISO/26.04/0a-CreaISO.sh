@@ -2,6 +2,8 @@
 # =============================================================================
 #  0a-CreaISO.sh
 #  Genera una ISO de Ubuntu Desktop personalizada con instalación automática UEFI.
+#  La ISO arranca también en placas BIOS/Legacy (v1.7), pero ahí 0b-Github.sh
+#  solo ofrece el modo RDP: la instalación exige UEFI.
 #
 #  Uso:
 #    sudo ./0a-CreaISO.sh <iso_origen> <0b-Github.sh> [iso_salida] [fondo.png]
@@ -16,7 +18,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.6-20261214"       #Versión del script (1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
+VERSIONSCRIPT="1.7-20261214"       #Versión del script (1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -716,33 +718,48 @@ menuentry "Probar Ubuntu en Espanol (Live)" {
     linux   /casper/vmlinuz  boot=casper quiet splash locale=es_ES.UTF-8 keyboard-configuration/layoutcode=es console-setup/layoutcode=es ---
     initrd  /casper/initrd
 }
+# fwsetup solo existe en GRUB EFI: en BIOS (grub_platform=pc) no se muestra.
+if [ "$grub_platform" = "efi" ]; then
 menuentry 'UEFI Firmware Settings' {
     fwsetup
 }
+fi
 GRUBEOF
-    log "GRUB configurado: locale=es_ES.UTF-8, teclado español."
+    log "GRUB configurado: locale=es_ES.UTF-8, teclado español (mismo grub.cfg en BIOS y UEFI)."
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. ELIMINAR BIOS/LEGACY BOOT
+# 5. ARRANQUE BIOS/LEGACY (se CONSERVA desde v1.7)
 # ─────────────────────────────────────────────────────────────────────────────
-remove_bios_boot() {
-    step "Eliminando componentes BIOS/Legacy"
+# Antes se borraba (isolinux/, boot/grub/i386-pc/) y la ISO era solo UEFI. Ahora
+# se conserva el GRUB i386-pc de la ISO oficial para que el modo RDP funcione en
+# placas configuradas en BIOS/Legacy; la distinción UEFI/BIOS la hace
+# 0b-Github.sh en el selector de modo (BIOS → solo RDP).
+# Aquí solo se copia el código de arranque MBR de la ISO de origen (los 432
+# primeros bytes, como hace la propia ISO de Ubuntu con --grub2-mbr), para que
+# la imagen grabada en USB arranque también en BIOS.
+BIOS_BOOT=false
+prepare_bios_boot() {
+    step "Preparando arranque BIOS/Legacy (además de UEFI)"
+    BIOS_MBR_FILE="${WORK_DIR}/mbr.img"
+    BIOS_ELTORITO="boot/grub/i386-pc/eltorito.img"
 
-    if [[ -d "${ISO_DIR}/isolinux" ]]; then
-        rm -rf "${ISO_DIR}/isolinux"
-        log "  isolinux/ eliminado"
-    fi
+    # isolinux/ no se usa en 26.04 (el BIOS lo hace GRUB i386-pc).
+    [[ -d "${ISO_DIR}/isolinux" ]] && rm -rf "${ISO_DIR}/isolinux" && log "  isolinux/ eliminado (no se usa)"
+    # El catálogo El Torito lo regenera xorriso (-c); si queda el extraído choca.
+    rm -f "${ISO_DIR}/boot.catalog"
 
-    if [[ -d "${ISO_DIR}/boot/grub/i386-pc" ]]; then
-        rm -rf "${ISO_DIR}/boot/grub/i386-pc"
-        log "  boot/grub/i386-pc/ eliminado"
+    if [[ ! -f "${ISO_DIR}/${BIOS_ELTORITO}" ]]; then
+        warn "La ISO de origen no trae ${BIOS_ELTORITO}: la ISO resultante será SOLO UEFI."
+        return 0
     fi
-
-    if [[ -f "${ISO_DIR}/boot/grub/boot_hybrid.img" ]]; then
-        rm -f "${ISO_DIR}/boot/grub/boot_hybrid.img"
-        log "  boot_hybrid.img eliminado"
+    if ! dd if="$SOURCE_ISO" of="$BIOS_MBR_FILE" bs=1 count=432 status=none 2>/dev/null \
+       || [[ $(stat -c %s "$BIOS_MBR_FILE" 2>/dev/null || echo 0) -ne 432 ]]; then
+        warn "No se pudo leer el MBR de la ISO de origen: la ISO resultante será SOLO UEFI."
+        return 0
     fi
+    BIOS_BOOT=true
+    log "  GRUB BIOS conservado (${BIOS_ELTORITO}) + MBR híbrido de la ISO de origen."
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -796,27 +813,47 @@ get_efi_boot_params() {
 # 7. REEMPAQUETAR ISO UEFI
 # ─────────────────────────────────────────────────────────────────────────────
 repack_iso() {
-    step "Reempaquetando ISO UEFI → ${OUTPUT_ISO}"
+    step "Reempaquetando ISO $([[ "$BIOS_BOOT" == "true" ]] && echo 'BIOS+UEFI' || echo 'UEFI') → ${OUTPUT_ISO}"
     [[ -f "$OUTPUT_ISO" ]] && rm -f "$OUTPUT_ISO"
+
+    # Opciones BIOS (mismas que la ISO oficial de Ubuntu, ver
+    # «xorriso -report_el_torito as_mkisofs»): MBR de GRUB + El Torito i386-pc.
+    # Van ANTES de -eltorito-alt-boot; la entrada EFI va después.
+    local -a bios_mbr=() bios_eltorito=() alt_boot=()
+    if [[ "$BIOS_BOOT" == "true" ]]; then
+        bios_mbr=(--grub2-mbr "${BIOS_MBR_FILE}" --protective-msdos-label
+                  -partition_cyl_align off --mbr-force-bootable
+                  -iso_mbr_part_type a2a0d0ebe5b9334487c068b6b72699c7)
+        bios_eltorito=(-c /boot.catalog -b "/${BIOS_ELTORITO}" -no-emul-boot
+                       -boot-load-size 4 -boot-info-table --grub2-boot-info)
+        alt_boot=(-eltorito-alt-boot)
+    fi
 
     if [[ "$USE_APPENDED_PARTITION" == "true" ]]; then
         local EFI_PART_TYPE="c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
         xorriso -as mkisofs -r -V "UBUNTU_CUSTOM_DESKTOP" -o "${OUTPUT_ISO}" \
             --no-pad -J --joliet-long -rational-rock -partition_offset 16 \
+            "${bios_mbr[@]}" \
             -appended_part_as_gpt -append_partition 2 "${EFI_PART_TYPE}" "${EFI_IMG_FILE}" \
+            "${bios_eltorito[@]}" "${alt_boot[@]}" \
             -e "--interval:appended_partition_2:::" -no-emul-boot "${ISO_DIR}" \
         || err "Fallo en xorriso (modo GPT)."
     else
         local efi_rel
         efi_rel=$(realpath --relative-to="${ISO_DIR}" "${ISO_DIR}/boot/grub/efi.img" 2>/dev/null || echo "boot/grub/efi.img")
         xorriso -as mkisofs -r -V "UBUNTU_CUSTOM_DESKTOP" -o "${OUTPUT_ISO}" \
-            --no-pad -J --joliet-long -rational-rock -e "${efi_rel}" -no-emul-boot \
+            --no-pad -J --joliet-long -rational-rock \
+            "${bios_mbr[@]}" "${bios_eltorito[@]}" "${alt_boot[@]}" \
+            -e "${efi_rel}" -no-emul-boot \
             -boot-load-size 4 -boot-info-table --efi-boot "${efi_rel}" \
             -efi-boot-part --efi-boot-image "${ISO_DIR}" \
         || err "Fallo en xorriso (modo El Torito)."
     fi
 
     log "ISO completada: ${OUTPUT_ISO} ($(du -sh "${OUTPUT_ISO}" | cut -f1))"
+    log "Arranque de la ISO:"
+    xorriso -indev "${OUTPUT_ISO}" -report_el_torito plain 2>/dev/null \
+        | grep -E '^El Torito boot img' | sed 's/^/    /' || true
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -830,7 +867,7 @@ main() {
     customize_squashfs
     # customize_plymouth_initrd  # desactivado: el gzip-append degrada Plymouth a modo texto
     configure_grub
-    remove_bios_boot
+    prepare_bios_boot
     get_efi_boot_params
     repack_iso
 

@@ -15,7 +15,7 @@
 # =============================================================================
 set -e
 
-VERSIONSCRIPT="23.7-20261214-Ubuntu-zfs"   # 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada; 23.6: RDP = 1b + 1c; 23.7: RDP = 1b, 1d (pregunta) a la vez que 1c (por detrás)
+VERSIONSCRIPT="23.8-20261214-Ubuntu-zfs"   # 23.8: arranque BIOS/Legacy → no instala, pasa a modo RDP; 23.4: 2ª pregunta de modo (I/R) antes de borrar discos; 23.5: muestra la tecla pulsada; 23.6: RDP = 1b + 1c; 23.7: RDP = 1b, 1d (pregunta) a la vez que 1c (por detrás)
 
 # Variables comunes del proyecto (REPO, GITREPO, DISTRO, RAIZSCRIPTS, RAIZLOG,
 # versionDISTRO...). Único punto de definición: comun.sh (mismo directorio).
@@ -179,7 +179,14 @@ fi
 
 ESPERA_MODO=30
 MODO="Instalacion"
-if [ -r /dev/tty ] && [ -w /dev/tty ] && ( : </dev/tty ) 2>/dev/null; then
+# La instalación (GPT + EFI, grub-efi) solo es posible arrancando en UEFI. Si
+# se llega aquí arrancado en BIOS/Legacy (p. ej. lanzado a mano: 0b-Github.sh
+# ya fuerza RDP en BIOS), no se tocan los discos: modo RDP sin preguntar.
+if [ ! -d /sys/firmware/efi ]; then
+    MODO="RDP"
+    echorojo "Arranque BIOS/Legacy (no hay /sys/firmware/efi): la instalación necesita UEFI."
+    echoamarillo "No se toca ningún disco: se pasa a modo RDP. Para instalar, activa UEFI en la BIOS."
+elif [ -r /dev/tty ] && [ -w /dev/tty ] && ( : </dev/tty ) 2>/dev/null; then
     exec 3<>/dev/tty
     # Descarta teclas pulsadas antes (p. ej. en la primera pregunta) para que
     # no contesten solas a esta.

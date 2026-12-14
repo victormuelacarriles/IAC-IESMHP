@@ -13,12 +13,14 @@
 #               terminal es 1d. Por detrás, solo al log: red, hora, clonado y
 #               1c-ModoRDPresto.sh (del repo o, sin él, el de la ISO). Al
 #               final espera a que 1d termine (v1.6).
+#  Si el equipo arrancó en BIOS/Legacy (sin /sys/firmware/efi) solo se ofrece
+#  el modo RDP: la instalación exige UEFI. Se avisa y no se pregunta (v1.9).
 # =============================================================================
 set -euo pipefail
 
 # Versión de ESTE fichero. Va embebido en la ISO: sirve para saber, por el log,
 # con qué ISO se arrancó el equipo. Subirla en cada cambio (y regenerar la ISO).
-VERSIONSCRIPT="1.8-20261214-modoRDP"   # 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO); 1.6: RDP pregunta el usuario (1d) a la vez que el resto; 1.7: 1e (capturas al NAS) tras clonar, antes de 1c; 1.8: modo por defecto por MAC en macs.csv (no registrada → RDP), git ya en la ISO
+VERSIONSCRIPT="1.9-20261214-modoRDP"   # 1.9: placa arrancada en BIOS/Legacy → solo RDP (con aviso); 1.5: RDP por defecto con IP dinámica en 10.0.33.0/24 (AulaESO); 1.6: RDP pregunta el usuario (1d) a la vez que el resto; 1.7: 1e (capturas al NAS) tras clonar, antes de 1c; 1.8: modo por defecto por MAC en macs.csv (no registrada → RDP), git ya en la ISO
 
 # Segundos que se espera la elección de modo antes de seguir con «Instalación».
 ESPERA_MODO=30
@@ -135,6 +137,20 @@ else
     log "MAC del equipo (${MIS_MACS:-ninguna}) NO está en macs.csv → modo por defecto: RDP."
 fi
 
+# ─────────────── Arranque UEFI o BIOS ──
+# La ISO arranca en las dos (v1.7 de 0a-CreaISO.sh), pero la instalación
+# (particionado GPT + EFI, grub-efi) solo funciona en UEFI: en BIOS/Legacy el
+# único modo posible es RDP, aunque la MAC esté en macs.csv.
+ESPERA_AVISO_BIOS=10   # segundos que se deja leer el aviso (una tecla lo salta)
+if [[ -d /sys/firmware/efi ]]; then
+    ARRANQUE="UEFI"
+    log "Arranque: UEFI → modos Instalación y RDP disponibles."
+else
+    ARRANQUE="BIOS"
+    MODO_DEFECTO="RDP"
+    warn "Arranque: BIOS/Legacy (no hay /sys/firmware/efi) → SOLO modo RDP; la instalación necesita UEFI."
+fi
+
 # ─────────────── Elección de modo ──────
 # «I» → Instalación: la cadena normal (1-SetupLiveCD.sh).
 # «R» → RDP: el Live queda como cliente ligero (1b-ModoRDP.sh), sin tocar discos.
@@ -155,7 +171,28 @@ else
     LINEA_I='  │    [I] Instalación  (por defecto)           │\n'
     LINEA_R='  │    [R] RDP          (cliente ligero)        │\n'
 fi
-if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
+if [[ "$ARRANQUE" == "BIOS" ]]; then
+    # Sin pregunta: solo se avisa (y se deja leer unos segundos; headless no
+    # espera a nadie, vence el plazo y sigue en RDP).
+    if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
+        exec 3<>/dev/tty
+        printf '\n  ┌─────────────────────────────────────────────┐\n' >&3
+        printf   '  │  AVISO: la placa ha arrancado en modo BIOS  │\n' >&3
+        printf   '  │  (Legacy/CSM), no en UEFI.                  │\n' >&3
+        printf   '  │                                             │\n' >&3
+        printf   '  │  Solo está disponible el modo RDP.          │\n' >&3
+        printf   '  │  Para INSTALAR, activa UEFI en la BIOS y    │\n' >&3
+        printf   '  │  vuelve a arrancar desde el USB.            │\n' >&3
+        printf   '  └─────────────────────────────────────────────┘\n' >&3
+        for (( seg=ESPERA_AVISO_BIOS; seg>0; seg-- )); do
+            printf '\r  Entrando en modo RDP en %2d s (pulsa una tecla para seguir ya)... ' "$seg" >&3
+            read -rsn1 -t 1 _TECLA <&3 && break || true
+        done
+        printf '\n\n' >&3
+        exec 3>&-
+    fi
+    log "Modo elegido: RDP (forzado: arranque BIOS/Legacy)"
+elif [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
     exec 3<>/dev/tty
     printf '\n  ┌─────────────────────────────────────────────┐\n' >&3
     printf   '  │  Elige modo:                                │\n' >&3

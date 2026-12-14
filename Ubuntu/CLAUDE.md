@@ -101,7 +101,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 - **Squashfs multicapa (Ubuntu 26.04+)**: la ISO usa capas `minimal.squashfs` / `minimal.standard.squashfs` / `minimal.standard.live.squashfs`. El script detecta la capa `*.live.squashfs` para insertar el autostart de escritorio, que es donde vive el entorno GNOME.
 - **snapd enmascarado**: se enmascaran `snapd.service`, `snapd.socket` y `snapd.seeded.service` vía symlinks a `/dev/null` en el squashfs. Esto reduce el tiempo de arranque del Live CD de ~3 min a ~10 s y bloquea definitivamente `ubuntu-desktop-bootstrap` (el instalador snap de Ubuntu 26.04).
 - **Autostart GNOME**: se escribe `iac-iesmhp-setup.desktop` tanto en `/etc/skel/.config/autostart` como en `/home/ubuntu/.config/autostart` para cubrir el caso de que el home del usuario `ubuntu` preexista o se cree desde skel. El `.desktop` llama a `iac-iesmhp-launch.sh`, que aplica el fondo y luego abre un terminal con `iac-iesmhp-run.sh`.
-- **Boot UEFI únicamente**: se eliminan `isolinux/` y `boot/grub/i386-pc/`. La detección del modo EFI (appended partition GPT vs El Torito) es automática vía `xorriso -report_el_torito`, con fallback a `sfdisk+dd`.
+- **ISO híbrida BIOS + UEFI** (v1.7, 2026-12-14; antes solo UEFI): se conserva el GRUB `boot/grub/i386-pc/` de la ISO oficial y se reempaqueta como ella (`--grub2-mbr` con los 432 primeros bytes de la ISO de origen, El Torito BIOS `eltorito.img` + `-eltorito-alt-boot` EFI, MBR protector). Arranca en BIOS y en UEFI, como CD o grabada en USB. Solo se borra `isolinux/` (no se usa). En `grub.cfg` la entrada «UEFI Firmware Settings» va dentro de `if [ "$grub_platform" = "efi" ]`. **La distinción UEFI/BIOS la hace 0b-Github.sh** (en BIOS solo modo RDP). La detección del modo EFI (appended partition GPT vs El Torito) es automática vía `xorriso -report_el_torito`, con fallback a `sfdisk+dd`.
 
 ### 0b-Github.sh — Bootstrap en el Live CD
 - Se embebe en la raíz del squashfs como `/0b-Github.sh` (no en PATH estándar).
@@ -123,6 +123,13 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     1d antes de salir (si no, el `exec bash` del wrapper competiría por el
     terminal). Con una ISO sin 1d se lanza el del repo tras clonar.
   - Sin terminal o sin nadie delante → el modo por defecto (compatible headless).
+  - **Arranque BIOS/Legacy → solo RDP** (v1.9, 2026-12-14): si no existe
+    `/sys/firmware/efi`, 0b **no pregunta**: muestra un aviso («la placa ha
+    arrancado en modo BIOS… solo está disponible el modo RDP; para instalar,
+    activa UEFI») durante 10 s (`ESPERA_AVISO_BIOS`, una tecla lo salta) y sigue
+    en RDP aunque la MAC esté en `macs.csv`. La instalación exige UEFI (GPT +
+    EFI + grub-efi). `1-SetupLiveCD.sh` (v23.8) lo comprueba también: en BIOS
+    no hace la 2ª pregunta ni toca discos y pasa a RDP.
   - **Modo por defecto según `macs.csv`** (v1.8, 2026-12-14; antes v1.5 era por
     IP dinámica en `10.0.33.0/24`): antes de preguntar, 0b mira si la **MAC** de
     alguna tarjeta **física** del equipo (de `/sys/class/net/*/address`, sin `lo`
@@ -519,9 +526,10 @@ extraído** de la ISO (`casper/`), no el `.iso`. Parámetros de arranque:
   `Pasos ISO + arranque por red + Ventoy (desde SMRD-18).md`. VM de prueba en
   **Bridged** (con NAT el NAS rechaza el NFS).
 - **`iso arranque por nfs/crea-iso-arranque-nfs.sh`** + `Pasos para generar una
-  iso autorrancable.md` (opción B): USB/ISO híbrida pequeña, solo UEFI (shim y
-  GRUB firmados de la ISO oficial), con un menú de servidores NFS; en BIOS muestra
-  un error y se apaga.
+  iso autorrancable.md` (opción B): USB/ISO híbrida pequeña con un menú de
+  servidores NFS. Arranca en UEFI (shim y GRUB firmados de la ISO oficial) y,
+  desde 2026-12-14, también en BIOS/Legacy (GRUB i386-pc completo); en BIOS el
+  `grub.cfg` solo avisa y el Live ofrece **solo el modo RDP** (antes se apagaba).
 - Kernel/initrd locales **deben coincidir** con el squashfs del NAS: si se
   actualiza la imagen, hay que volver a copiarlos.
 - Ojo sin monitor: la instalación del Live IESMHP la lanza un autostart de GNOME,
