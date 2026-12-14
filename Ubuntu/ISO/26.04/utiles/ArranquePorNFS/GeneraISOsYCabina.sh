@@ -58,8 +58,12 @@ REPO="$(cd "$_DIR/../../../../.." && pwd)"                 # raíz del repo
 DIR_ISO="$REPO/Ubuntu/ISO/26.04"
 CREA_ISO_RED="$_DIR/iso arranque por nfs/crea-iso-arranque-nfs.sh"
 
-USUARIO="${SUDO_USER:-root}"
+# Usuario «dueño» de Descargas/usb-nfs: el que hizo sudo o, desde una shell de
+# root (sudo -i, sin SUDO_USER), el dueño del repo. Nunca /root por defecto.
+USUARIO="${SUDO_USER:-}"
+[[ -z "$USUARIO" || "$USUARIO" == "root" ]] && USUARIO="$(stat -c %U "$REPO")"
 HOME_U="$(getent passwd "$USUARIO" | cut -d: -f6)"
+[[ -n "$HOME_U" && -d "$HOME_U" ]] || { echo "No encuentro el home de '$USUARIO'." >&2; exit 1; }
 DESCARGAS="$HOME_U/Descargas"
 
 if [[ -z "${ISO_BASE:-}" ]]; then
