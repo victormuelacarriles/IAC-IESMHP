@@ -84,7 +84,8 @@ def leer_journal(carpeta):
             msg = j.get('MESSAGE')
             if isinstance(msg, list):            # mensajes no UTF-8 vienen como lista de bytes
                 msg = bytes(x for x in msg if isinstance(x, int)).decode('utf-8', 'replace')
-            ident = j.get('SYSLOG_IDENTIFIER') or j.get('_COMM') or ''
+            # PAM de GDM usa el identificador "gdm-password]" (con corchete): se normaliza
+            ident = (j.get('SYSLOG_IDENTIFIER') or j.get('_COMM') or '').rstrip(']')
             try:
                 pid = int(j.get('SYSLOG_PID') or j.get('_PID') or 0)
             except ValueError:

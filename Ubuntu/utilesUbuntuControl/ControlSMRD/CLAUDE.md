@@ -17,6 +17,9 @@ con un inventario propio. Contexto general en [`../CLAUDE.md`](../CLAUDE.md).
 
 ## Notas
 
+- **¿Dónde corre el cron?** Comprobado el 2026-12-14: en **controlubuntu
+  (`10.0.32.252`), en el crontab de `AdmDistancia`**; el de root lo tiene comentado.
+  Por eso el script excluye `10.0.32.252`. Lo de abajo sobre `10.0.32.119` es histórico.
 - **Cron de `10.0.32.119`**: la línea correcta (documentada al final de
   `ApagaEquiposSinConexion.sh`) es
   `0 1,3,5,7,21,23 * * * bash /opt/IAC-IESMHP/Ubuntu/utilesUbuntuControl/ControlSMRD/ApagaEquiposSinConexion.sh`.

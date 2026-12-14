@@ -109,7 +109,8 @@ Uso manual de la recogida:
 
 ```bash
 recoge.sh --pasada 11|18|05|manual [--equipos SMRD-03,IABD-01] [--sin-apagar]
-          [--sin-informe] [--solo-informe] [--paralelo N]      # --help: ayuda
+          [--sin-informe] [--solo-informe] [--completo] [--paralelo N]   # --help: ayuda
+# --completo: pide el journal ENTERO (no solo lo nuevo). Usarlo tras cambiar MON_IDENTIFICADORES.
 ```
 
 ---
@@ -175,7 +176,11 @@ y `omitido_wol`.
   y no `--after-cursor` porque un cursor rotado obliga a casos especiales; con
   `--since` el hueco se detecta comparando fechas.
 - Filtrado por identificador (`-t`, `MON_IDENTIFICADORES`), **nunca por grep de
-  texto** (en el primer análisis `sbkeysync` metió 50 000 líneas). Solo se piden
+  texto**. ⚠ **PAM de GDM registra con `SYSLOG_IDENTIFIER=gdm-password]`, CON el
+  corchete** (en `short-iso` sale `gdm-password][PID]`). Con `-t gdm-password` no
+  llega **ninguna** sesión RDP ni local gráfica. Por eso la lista lleva las dos formas
+  y `procesa.py` quita el `]` final. Pasó en la primera recogida real (14/12): 0
+  conexiones RDP. Arreglado; después hay que recoger una vez con `--completo`. (en el primer análisis `sbkeysync` metió 50 000 líneas). Solo se piden
   `MESSAGE`, `SYSLOG_IDENTIFIER`, `SYSLOG_PID`, `_PID` y `_COMM`, más los campos fijos
   `__CURSOR`, `__REALTIME_TIMESTAMP` y `_BOOT_ID`.
 - La **primera** recogida de un equipo pide su journal entero (lo que conserve: 2–4
@@ -393,6 +398,10 @@ sudo bash $M/ConfiguraMonitor/5-Comprueba.sh
 - Unidades: `systemd-analyze verify` sin errores; los calendarios dan 05:10 diario
   y domingo 04:30.
 
+**Primera recogida real** (14/12, 09:49, en la VM): `ConfiguraMonitor.sh` sin
+errores; 7 equipos leídos (SMRD-11, -18, IABD-00, -01, -04, -05, -14) y 33
+apagados, en 12 s. Sacó a la luz el fallo de `gdm-password]` (ver «La recogida»).
+
 **Sin probar todavía** (necesita la VM y los equipos):
 
 - La recogida real como root: lectura del journal, `--output-fields` y
@@ -405,11 +414,14 @@ sudo bash $M/ConfiguraMonitor/5-Comprueba.sh
 
 ## [VERIFICAR] / preguntas abiertas (de la especificación)
 
-1. **¿Dónde está el cron del apagado programado?** `ControlSMRD/CLAUDE.md` dice
-   `10.0.32.119`, pero los equipos ven entrar a root desde `.252`.
-   `5-Comprueba.sh` lo busca en los crontabs de la VM y lo dice.
-2. **IABD**: ¿misma imagen, misma clave de root, GNOME Remote Desktop? ¿Tiene
-   apagado automático? Si lo tiene, poner sus horas en `MON_APAGADO_IABD`.
+1. ~~¿Dónde está el cron del apagado programado?~~ **Resuelto (14/12)**: en
+   controlubuntu, en el crontab de **`AdmDistancia`**
+   (`0 1,3,5,7,21,23 * * * bash …/ApagaEquiposSinConexion.sh`). El de root lo tiene
+   comentado.
+2. **IABD**: en la primera recogida (14/12), la clave de root de la VM entra en
+   IABD-00, -01, -04, -05 y -14, y su journal trae `gnome-remote-desktop-daemon`,
+   así que usan GNOME Remote Desktop como SMRD. **Falta saber** si IABD tiene apagado
+   automático. Si lo tiene, poner sus horas en `MON_APAGADO_IABD`.
 3. ¿Se sube el límite del journal en los equipos (drop-in de journald con
    `SystemMaxFiles=1000`)? Cambia los equipos de los alumnos: **requiere
    autorización expresa**. No está hecho.

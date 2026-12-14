@@ -12,7 +12,9 @@ USUARIO="${1:-}"
 getent group "$MON_GRUPO" >/dev/null || { groupadd --system "$MON_GRUPO" && echo "Grupo $MON_GRUPO creado."; }
 if [[ -n "$USUARIO" ]]; then
     if id "$USUARIO" >/dev/null 2>&1; then
-        usermod -aG "$MON_GRUPO" "$USUARIO" && echo "$USUARIO añadido al grupo $MON_GRUPO (vale en su próxima sesión)."
+        # gpasswd y no usermod: usermod solo admite usuarios de /etc/passwd y falla con los
+        # del dominio (SSSD); gpasswd vale para los dos.
+        gpasswd -a "$USUARIO" "$MON_GRUPO" >/dev/null && echo "$USUARIO añadido al grupo $MON_GRUPO (vale en su próxima sesión)."
     else
         echo "[ERR] El usuario $USUARIO no existe"; exit 1
     fi

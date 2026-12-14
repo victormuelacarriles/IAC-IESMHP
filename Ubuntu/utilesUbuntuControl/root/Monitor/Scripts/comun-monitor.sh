@@ -61,7 +61,9 @@ MON_TIMEOUT_EQUIPO=240                       # s máximos de recogida por equipo
 MON_PARALELO=10                              # equipos a la vez
 
 # --- Qué se recoge del journal (SYSLOG_IDENTIFIER, -t). NO grep por texto. ---
-MON_IDENTIFICADORES="gdm-password gdm-autologin gdm-launch-environment gdm3 gnome-remote-desktop-daemon sshd sshd-session login systemd-logind systemd-shutdown"
+# OJO: PAM de GDM registra con identificador "gdm-password]" (CON el corchete). Sin
+# esas dos variantes no llega ninguna sesión RDP ni local gráfica (fallo del 14/12/2026).
+MON_IDENTIFICADORES="gdm-password] gdm-password gdm-autologin] gdm-autologin gdm-launch-environment] gdm-launch-environment gdm3 gnome-remote-desktop-daemon sshd sshd-session login systemd-logind systemd-shutdown"
 MON_SOLAPE_MIN=60                            # min de solape con la recogida anterior (se deduplica)
 
 # --- Pasada de recuperación (05:10): WoL a los que llevan tiempo sin leerse ---

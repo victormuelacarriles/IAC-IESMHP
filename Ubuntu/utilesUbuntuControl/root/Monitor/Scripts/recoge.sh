@@ -16,6 +16,8 @@
 #   --equipos SMRD-03,IABD-01     solo esos equipos
 #   --sin-apagar                  en la pasada 05, no apagar lo que se encienda
 #   --sin-informe                 no regenerar CSV/Excel al terminar
+#   --completo                    pedir el journal ENTERO (no solo lo nuevo); procesa.py
+#                                 quita lo repetido. Tras cambiar MON_IDENTIFICADORES.
 #   --solo-informe                no recoger: solo regenerar CSV/Excel
 #   --paralelo N                  equipos a la vez (por defecto MON_PARALELO)
 #   -h | --help | -? | --ayuda    esta ayuda
@@ -27,9 +29,9 @@ set -u
 # shellcheck source=comun-monitor.sh
 source "$(dirname "$(readlink -f "$0")")/comun-monitor.sh"
 
-ayuda() { sed -n '3,26p' "$(readlink -f "$0")" | sed 's/^# \{0,1\}//'; }
+ayuda() { sed -n '3,28p' "$(readlink -f "$0")" | sed 's/^# \{0,1\}//'; }
 
-PASADA="manual"; FILTRO=""; SIN_APAGAR=0; SIN_INFORME=0; SOLO_INFORME=0
+PASADA="manual"; FILTRO=""; SIN_APAGAR=0; SIN_INFORME=0; SOLO_INFORME=0; COMPLETO=0
 PARALELO="$MON_PARALELO"
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -38,6 +40,7 @@ while [[ $# -gt 0 ]]; do
         --sin-apagar)   SIN_APAGAR=1; shift ;;
         --sin-informe)  SIN_INFORME=1; shift ;;
         --solo-informe) SOLO_INFORME=1; shift ;;
+        --completo)     COMPLETO=1; shift ;;
         --paralelo)     PARALELO="${2:-}"; shift 2 ;;
         -h|--help|-\?|--ayuda) ayuda; exit 0 ;;
         *) echo "[ERR] Opción desconocida: $1" >&2; ayuda >&2; exit 1 ;;
@@ -177,7 +180,7 @@ recoge_equipo() {
 
     local desde=0 ultimo_remoto
     ultimo_remoto=$(lee_estado "$eq" epoch_remoto 0)
-    (( ultimo_remoto > 0 )) && desde=$(( ultimo_remoto - MON_SOLAPE_MIN * 60 ))
+    (( ultimo_remoto > 0 && COMPLETO == 0 )) && desde=$(( ultimo_remoto - MON_SOLAPE_MIN * 60 ))
 
     local tmp; tmp=$(mktemp -d "$MON_DATOS/tmp/$eq.XXXXXX")
     # shellcheck disable=SC2086
