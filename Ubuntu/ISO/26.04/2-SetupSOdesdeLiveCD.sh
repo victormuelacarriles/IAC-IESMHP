@@ -1,6 +1,6 @@
 #!/bin/bash
 set -e
-VERSIONSCRIPT="23.11-20261006-sincloudinit"
+VERSIONSCRIPT="23.12-20261208-singdmnoautologin"
 
 # Variables comunes del proyecto (REPO, DISTRO, RAIZSCRIPTS, RAIZDISTRO,
 # RAIZLOG, versionDISTRO...). Único punto de definición: comun.sh (mismo
@@ -775,12 +775,8 @@ done || info "  (no hay ficheros pam.d/gdm*)"
 info "── Diagnóstico debconf gdm3 ──"
 debconf-show gdm3 2>/dev/null | while read -r l; do info "  $l"; done || info "  (debconf-show gdm3 falló)"
 
-# Pre-configurar debconf para que el postinst de gdm3 no regenere auto-login.
-# dpkg --configure -a (en 3-SetupPrimerInicio.sh) puede ejecutar el postinst de gdm3,
-# el cual lee debconf para regenerar custom.conf con AutomaticLoginEnable.
-echo "gdm3 gdm3/daemon_section/AutomaticLoginEnable boolean false" | debconf-set-selections 2>/dev/null || true
-echo "gdm3 gdm3/daemon_section/AutomaticLogin string " | debconf-set-selections 2>/dev/null || true
-info "debconf gdm3 pre-configurado (auto-login=false)"
+# (v23.12) Eliminado el debconf-set-selections gdm3/daemon_section/*: esas claves
+# no existen en gdm3.templates y ni gdm3.postinst ni gdm3.config tocan custom.conf.
 
 # Eliminar cualquier fichero drop-in del Live CD que pueda re-habilitar el auto-login.
 # Ubuntu 26.04 puede usar /etc/gdm3/custom.conf.d/ para sus overrides de live session.
@@ -883,50 +879,12 @@ ok "Perfil dconf /etc/dconf/profile/gdm-greeter creado (apunta a system-db:gdm)"
 dconf update && ok "dconf recompilado (gdm screensaver + session-name)" \
     || info "dconf update falló en chroot — las bases GDM se compilarán en el primer arranque"
 
-# ── Servicio early-boot: escribe GDM config ANTES de que display-manager arranque ─────
-# Garantía final contra auto-login: aunque algo sobreescriba /etc/gdm3/custom.conf
-# (casper.service, postinst de gdm3 durante full-upgrade, etc.), este servicio
-# se ejecuta en CADA arranque Before=display-manager.service y lo corrige.
-# 3-SetupPrimerInicio no está ordenado respecto a GDM (y solo corre en el primer
-# arranque) → no garantiza llegar antes; este servicio sí llega a tiempo.
-cat > /usr/local/sbin/iac-gdm-noautologin.sh << 'GDMEARLYSCRIPT'
-#!/bin/bash
-mkdir -p /etc/gdm3
-cat > /etc/gdm3/custom.conf << 'GDM3EARLY'
-[daemon]
-AutomaticLoginEnable=false
-TimedLoginEnable=false
-InitialSetupEnable=false
-WaylandEnable=true
-
-[security]
-
-[xdmcp]
-
-[chooser]
-
-[debug]
-GDM3EARLY
-GDMEARLYSCRIPT
-chmod +x /usr/local/sbin/iac-gdm-noautologin.sh
-
-cat > /etc/systemd/system/iac-gdm-noautologin.service << 'GDMEARLYUNIT'
-[Unit]
-Description=IAC: enforce GDM sin auto-login antes de display-manager
-DefaultDependencies=no
-Before=display-manager.service
-After=local-fs.target
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/local/sbin/iac-gdm-noautologin.sh
-
-[Install]
-WantedBy=display-manager.service
-GDMEARLYUNIT
-systemctl enable iac-gdm-noautologin.service
-ok "Servicio iac-gdm-noautologin habilitado (Before=display-manager en cada arranque)"
+# (v23.12) Eliminado iac-gdm-noautologin.service: reescribía custom.conf en CADA
+# arranque "por si algo lo cambiaba", pero nada lo cambia (custom.conf es conffile
+# de gdm3 y siempre se usa --force-confold; casper no actúa fuera del Live CD).
+# Pisaba cualquier cambio legítimo (inicio automático, [debug]...). La única
+# escritura de custom.conf es la de arriba, al instalar. Ver
+# RegistroDeCambios/20261208-Cambios.md.
 
 # Soporte Wayland en VMware: mutter (compositor GNOME) necesita EGL/DRM para Wayland.
 # En VMware sin aceleración 3D habilitada, mutter falla al iniciarse → GDM vuelve al

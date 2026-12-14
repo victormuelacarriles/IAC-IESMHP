@@ -19,6 +19,10 @@ en el `home` del usuario **`alumno`** de la VM de control. Contexto general en
 6. Si es **profesor** (con uno o varios equipos), ofrece encender el **aula del
    equipo elegido** (`encender_aula`): todos los equipos de `DATOS_USUARIOS`
    (alumnos y profesores) de la misma red `/24`, **solo esa aula**, un WoL por MAC.
+   Si responde `n` (por defecto), `encender_equipos_sueltos` lista **numerados**
+   los equipos de esa aula (ordenados por nombre, con sus usuarios) y pide un
+   número: enciende ese equipo y vuelve a mostrar la lista hasta que se responda
+   `n` o Intro (por defecto `[n]`). Desde 2026-12-08.
 7. Si el equipo no estaba encendido, comprueba con `ping` cada 10 s durante 5 min.
 
 ## Wake-on-LAN (broadcast dirigido)
