@@ -60,8 +60,8 @@ Para ver qué exporta un servidor: `showmount -e 10.0.72.253`.
 
 | Fichero | Qué es |
 |---------|--------|
-| `GeneraISOsYCabina.sh` | **Todo en un comando (2026-12-14)**: automatiza los pasos 1-3c de la receta de abajo — ISO IESMHP completa, volcado a la cabina NFS y ISO de red — con las mismas protecciones. `--iabd18` vuelca además a la cabina de IABD-18 (2026-12-15). Ver sección propia. |
-| `configura-nfs-iabd18.sh` | **Prepara IABD-18 como servidor NFS (2026-12-15)**: se ejecuta **en IABD-18**; instala `nfs-kernel-server` y exporta `/srv/LiveCDs/Ubuntu26.04-IESMHP` (la 1ª entrada del menú). `--quitar` retira la exportación. Ver sección propia. |
+| `GeneraISOsYCabina.sh` | **Todo en un comando (2026-12-14)**: automatiza los pasos 1-3c de la receta de abajo — ISO IESMHP completa, volcado a la cabina NFS y ISO de red — con las mismas protecciones. Ver sección propia. |
+| `configura-nfs-iabd18.sh` | **Prepara IABD-18 como servidor NFS (2026-12-15)**: se ejecuta **en IABD-18**; instala `nfs-kernel-server`, exporta `/srv/LiveCDs/Ubuntu26.04-IESMHP` (la 1ª entrada del menú) y, de último paso, **copia la imagen desde el NAS IABD** (`10.0.72.253`) por la red local. `--sin-copia` solo exporta; `--quitar` retira la exportación. Ver sección propia. |
 | `Pasos ISO + arranque por red + Ventoy (desde SMRD-18).md` | **Receta completa y probada (2026-12-01)**: generar la ISO IESMHP, volcarla a la cabina SMRV con `rsync` protegido, crear `usb-nfs` desde la propia ISO (`xorriso -extract`, sin montar el NFS), generar la ISO de red, probar en VM (**Bridged, no NAT**) y llevarla en USB (Rufus DD o **Ventoy**, este último sin probar). **Empezar por aquí.** |
 | `grub-nfs-live.sh` | **Opción A.** Script que reconfigura GRUB del equipo para arrancar el Live por NFS. Con `--restaurar` lo deshace. |
 | `Pasos para conectar desde Win a Linux el script.txt` | Chuleta para copiar `grub-nfs-live.sh` por SSH (desde PowerShell o desde Linux) a un equipo y ejecutarlo como root. |
@@ -82,7 +82,6 @@ cd /home/vmuela/CopiaGitHub/IAC-IESMHP/Ubuntu/ISO/26.04/utiles/ArranquePorNFS
 sudo ./GeneraISOsYCabina.sh              # todo
 sudo ./GeneraISOsYCabina.sh --sin-iso    # reusa ~/Descargas/mi-ubuntu.iso
 sudo ./GeneraISOsYCabina.sh --sin-cabina # solo las dos ISOs, sin tocar la cabina
-sudo ./GeneraISOsYCabina.sh --iabd18     # vuelca TAMBIÉN a la cabina de IABD-18
 sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsYCabina.sh  # otra cabina
 ```
 
@@ -103,33 +102,39 @@ sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsY
 - **4.** Comprueba que `vmlinuz`/`initrd` son idénticos (md5) en ISO de red, ISO
   IESMHP y cabina, y que los `*.squashfs` tienen el mismo tamaño en la cabina.
   Si algo difiere, sale con código 1.
-- **`--iabd18`** (2026-12-15): tras volcar a la cabina principal (paso 2), monta
-  también `NFS_IABD18` (`10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP` por defecto,
-  configurable por entorno) y vuelca ahí la misma imagen con la **misma**
-  protección (`rsync_protegido`: no copia si algún montaje falla). Es la cabina
-  de la **1ª entrada del menú** (IABD-18). Si IABD-18 no está montable, avisa de
-  usar `configura-nfs-iabd18.sh`. Con `--sin-cabina` tampoco se toca.
 - `trap` que desmonta siempre; las ISOs y `~/usb-nfs` quedan a nombre del usuario
   (no de root). Log: `/var/log/IAC-IESMHP/GeneraISOsYCabina.log`.
+- **No vuelca a la cabina de IABD-18** (la 1ª entrada del menú). Hacerlo desde
+  SMRD-18 cruzaría la red entre aulas y es lento; en su lugar, IABD-18 se puebla
+  copiando del NAS IABD por su red local con `configura-nfs-iabd18.sh`. (Hubo un
+  flag `--iabd18` el 2026-12-15; retirado el mismo día por lento.)
 
 ## `configura-nfs-iabd18.sh` — IABD-18 como servidor NFS (2026-12-15)
 
 Se ejecuta **en IABD-18** (10.0.72.138), como root:
 
 ```bash
-sudo bash configura-nfs-iabd18.sh            # instala y exporta
-sudo bash configura-nfs-iabd18.sh --quitar   # retira la exportación
+sudo bash configura-nfs-iabd18.sh             # instala, exporta y copia del NAS IABD
+sudo bash configura-nfs-iabd18.sh --sin-copia # solo instala y exporta (no copia)
+sudo bash configura-nfs-iabd18.sh --quitar    # retira la exportación
 ```
 
-- Instala `nfs-kernel-server`, crea `/srv/LiveCDs/Ubuntu26.04-IESMHP` y lo exporta
-  a `10.0.0.0/8` con `rw,sync,no_subtree_check,no_root_squash,insecure`
-  (`rw`+`no_root_squash` para que el volcado con `rsync -a` desde SMRD-18 conserve
-  propietarios; `insecure` para clientes con puerto de origen > 1024, p. ej. VM en
-  NAT). La exportación va en un fichero propio `/etc/exports.d/iac-live.exports`
-  (no toca `/etc/exports`). Idempotente, headless.
-- Parámetros por entorno: `EXPORT_DIR`, `RED`, `OPCIONES`.
-- El directorio queda **vacío**; la imagen se vuelca después desde SMRD-18 con
-  `./GeneraISOsYCabina.sh --iabd18`. Comprobar: `showmount -e 10.0.72.138`.
+- Instala `nfs-kernel-server` + `nfs-common` + `rsync`, crea
+  `/srv/LiveCDs/Ubuntu26.04-IESMHP` y lo exporta a `10.0.0.0/8` con
+  `rw,sync,no_subtree_check,no_root_squash,insecure` (`insecure` para clientes
+  con puerto de origen > 1024, p. ej. VM en NAT). La exportación va en un fichero
+  propio `/etc/exports.d/iac-live.exports` (no toca `/etc/exports`).
+- **Último paso — copia la imagen del NAS IABD**: monta `NFS_ORIGEN`
+  (`10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` por defecto) en
+  solo lectura y, **solo si tiene la imagen** (`casper/vmlinuz` + `.disk/info`),
+  hace `rsync -a --delete` a `/srv/LiveCDs/Ubuntu26.04-IESMHP`. Es rápido (IABD-18
+  y el NAS IABD están en la misma aula). Si el NAS no responde o aún no tiene la
+  imagen, **avisa y no copia** (la protección evita vaciar el recurso); se repite
+  el script cuando el NAS ya la tenga. Flujo: primero `GeneraISOsYCabina.sh`
+  vuelca al NAS IABD (`NFS=10.0.72.253:… ./GeneraISOsYCabina.sh`), luego este
+  script en IABD-18.
+- Parámetros por entorno: `EXPORT_DIR`, `RED`, `OPCIONES`, `NFS_ORIGEN`.
+  Idempotente, headless. Comprobar: `showmount -e 10.0.72.138`.
 
 ## Opción A — `grub-nfs-live.sh`
 
