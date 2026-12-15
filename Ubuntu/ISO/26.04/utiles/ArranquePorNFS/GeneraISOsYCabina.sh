@@ -17,33 +17,38 @@
 #    sudo ./GeneraISOsYCabina.sh              # todo
 #    sudo ./GeneraISOsYCabina.sh --sin-iso    # reusa la ISO IESMHP ya generada
 #    sudo ./GeneraISOsYCabina.sh --sin-cabina # no toca la cabina (solo ISOs)
+#    sudo ./GeneraISOsYCabina.sh --iabd18     # vuelca TAMBIÉN a la cabina de IABD-18
 #    sudo ./GeneraISOsYCabina.sh --forzar     # aunque haya cambios sin subir
 #    ./GeneraISOsYCabina.sh --help
 #
 #  Rutas por defecto (se cambian con variables de entorno, p. ej.
 #  sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsYCabina.sh):
-#    ISO_BASE  ~/Descargas/ubuntu-26.04*-desktop-amd64.iso (la más reciente)
-#    ISO_IES   ~/Descargas/mi-ubuntu.iso
-#    NFS       10.0.32.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP (cabina SMRV)
-#    USBNFS    ~/usb-nfs
-#    ISO_RED   ~/Descargas/InstalacionDesdeRed-AAAAMMDD.iso (sin tilde, por Ventoy)
+#    ISO_BASE    ~/Descargas/ubuntu-26.04*-desktop-amd64.iso (la más reciente)
+#    ISO_IES     ~/Descargas/mi-ubuntu.iso
+#    NFS         10.0.32.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP (cabina SMRV)
+#    NFS_IABD18  10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP  (cabina IABD-18, solo con --iabd18)
+#    USBNFS      ~/usb-nfs
+#    ISO_RED     ~/Descargas/InstalacionDesdeRed-AAAAMMDD.iso (sin tilde, por Ventoy)
 #  (~ = home del usuario que hace sudo, no /root.)
+#  Para preparar IABD-18 como servidor NFS de ese recurso: configura-nfs-iabd18.sh
+#  (en esta misma carpeta), que se ejecuta EN IABD-18.
 #
 #  Herramienta MANUAL del operador: fuera de la cadena automática. Log en
 #  /var/log/IAC-IESMHP/GeneraISOsYCabina.log.
 # =============================================================================
 set -euo pipefail
 
-VERSIONSCRIPT="1.1-20261214"   # 1.1: ISO de red también en BIOS (solo modo RDP); quita el bloque «halt» del grub.cfg antiguo
+VERSIONSCRIPT="1.2-20261215"   # 1.2: --iabd18 (vuelca también a la cabina de IABD-18); 1ª entrada del menú = IABD-18; 1.1: ISO de red también en BIOS (solo modo RDP); quita el bloque «halt» del grub.cfg antiguo
 
 # ── Ayuda ────────────────────────────────────────────────────────────────────
 ayuda() { sed -n '3,/^# =====/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0; }
 
-SIN_ISO=0; SIN_CABINA=0; FORZAR=0
+SIN_ISO=0; SIN_CABINA=0; FORZAR=0; IABD18=0
 for a in "$@"; do
     case "$a" in
         --sin-iso)    SIN_ISO=1 ;;
         --sin-cabina) SIN_CABINA=1 ;;
+        --iabd18)     IABD18=1 ;;
         --forzar|-f)  FORZAR=1 ;;
         -h|--help|--ayuda|-\?) ayuda ;;
         *) echo "Opción desconocida: $a (ver --help)" >&2; exit 2 ;;
@@ -71,6 +76,7 @@ if [[ -z "${ISO_BASE:-}" ]]; then
 fi
 ISO_IES="${ISO_IES:-$DESCARGAS/mi-ubuntu.iso}"
 NFS="${NFS:-10.0.32.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP}"
+NFS_IABD18="${NFS_IABD18:-10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP}"
 USBNFS="${USBNFS:-$HOME_U/usb-nfs}"
 if [[ -z "${ISO_RED:-}" ]]; then
     ISO_RED="$DESCARGAS/InstalacionDesdeRed-$(date +%Y%m%d).iso"
@@ -94,17 +100,32 @@ echo "  Repo     : $REPO"
 echo "  ISO base : ${ISO_BASE:-<no encontrada>}"
 echo "  ISO IES  : $ISO_IES$([[ $SIN_ISO -eq 1 ]] && echo '  (se reusa)')"
 echo "  Cabina   : $NFS$([[ $SIN_CABINA -eq 1 ]] && echo '  (no se toca)')"
+[[ $IABD18 -eq 1 ]] && echo "  Cabina 2 : $NFS_IABD18  (IABD-18, --iabd18)"
 echo "  usb-nfs  : $USBNFS"
 echo "  ISO red  : $ISO_RED"
 
 # ── Montajes temporales: se desmontan pase lo que pase ───────────────────────
-MNT_ISO=""; MNT_NAS=""
+MNT_ISO=""; MNT_NAS=""; MNT_NAS2=""
 limpiar() {
+    [[ -n "$MNT_NAS2" ]] && { umount "$MNT_NAS2" 2>/dev/null || umount -l "$MNT_NAS2" 2>/dev/null; rmdir "$MNT_NAS2" 2>/dev/null; }
     [[ -n "$MNT_NAS" ]] && { umount "$MNT_NAS" 2>/dev/null || umount -l "$MNT_NAS" 2>/dev/null; rmdir "$MNT_NAS" 2>/dev/null; }
     [[ -n "$MNT_ISO" ]] && { umount "$MNT_ISO" 2>/dev/null || umount -l "$MNT_ISO" 2>/dev/null; rmdir "$MNT_ISO" 2>/dev/null; }
     return 0
 }
 trap limpiar EXIT
+
+# rsync -a --delete PROTEGIDO: copia $1 (ISO montada) → $2 (cabina montada) SOLO
+# si las dos están montadas y la ISO tiene casper/.disk (evita vaciar la cabina
+# si algún montaje falló, bug del 2026-11-30). Devuelve 0 OK, 1 rsync falló,
+# 2 protección (algún montaje mal).
+rsync_protegido() {
+    local orig="$1" dest="$2"
+    findmnt "$orig" >/dev/null && findmnt "$dest" >/dev/null \
+        && [[ -f "$orig/casper/vmlinuz" && -f "$orig/.disk/info" ]] || return 2
+    echo "  Antes en el destino: $(cat "$dest/.disk/info" 2>/dev/null || echo '<vacía>')"
+    rsync -a --delete --info=progress2 "$orig/" "$dest/" || return 1
+    sync
+}
 
 # ═════════════════════════════════════════════════════════════════════════════
 paso "0. Comprobaciones previas"
@@ -171,15 +192,36 @@ if [[ $SIN_CABINA -eq 1 ]]; then
 else
     MNT_NAS="$(mktemp -d /tmp/cabina.XXXXXX)"
     mount -t nfs -o rw,vers=3 "$NFS" "$MNT_NAS" || fallo "No se pudo montar la cabina $NFS"
-    # ⚠ rsync lleva --delete: SOLO si las dos cosas están montadas y la ISO tiene casper/.
-    if findmnt "$MNT_ISO" >/dev/null && findmnt "$MNT_NAS" >/dev/null \
-       && [[ -f "$MNT_ISO/casper/vmlinuz" && -f "$MNT_ISO/.disk/info" ]]; then
-        echo "  Antes en la cabina: $(cat "$MNT_NAS/.disk/info" 2>/dev/null || echo '<vacía>')"
-        rsync -a --delete --info=progress2 "$MNT_ISO/" "$MNT_NAS/" || fallo "rsync a la cabina falló."
-        sync
+    if rsync_protegido "$MNT_ISO" "$MNT_NAS"; then
         ok "Cabina actualizada: $(cat "$MNT_NAS/.disk/info")"
     else
-        fallo "NO COPIO: algún montaje no está bien (protección contra vaciar la cabina)."
+        rc=$?
+        [[ $rc -eq 1 ]] && fallo "rsync a la cabina falló." \
+            || fallo "NO COPIO: algún montaje no está bien (protección contra vaciar la cabina)."
+    fi
+fi
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 2b. Volcar también a la cabina de IABD-18 (solo con --iabd18)
+# ═════════════════════════════════════════════════════════════════════════════
+if [[ $IABD18 -eq 1 ]]; then
+    paso "2b. Volcar también a la cabina de IABD-18 ($NFS_IABD18)"
+    if [[ $SIN_CABINA -eq 1 ]]; then
+        aviso "--sin-cabina: tampoco se toca IABD-18."
+    else
+        MNT_NAS2="$(mktemp -d /tmp/iabd18.XXXXXX)"
+        mount -t nfs -o rw,vers=3 "$NFS_IABD18" "$MNT_NAS2" \
+            || fallo "No se pudo montar IABD-18 ($NFS_IABD18). ¿Está preparado con configura-nfs-iabd18.sh?"
+        if rsync_protegido "$MNT_ISO" "$MNT_NAS2"; then
+            ok "IABD-18 actualizado: $(cat "$MNT_NAS2/.disk/info")"
+        else
+            rc=$?
+            [[ $rc -eq 1 ]] && fallo "rsync a IABD-18 falló." \
+                || fallo "NO COPIO a IABD-18: algún montaje no está bien (protección)."
+        fi
+        # Se desmonta ya (el paso 4 de coherencia solo compara la cabina principal).
+        umount "$MNT_NAS2" 2>/dev/null || umount -l "$MNT_NAS2" 2>/dev/null || true
+        rmdir "$MNT_NAS2" 2>/dev/null || true; MNT_NAS2=""
     fi
 fi
 
@@ -224,8 +266,8 @@ set timeout=10
 # 2 = NAS SMRV (10.0.32.253)
 set default=2
 
-menuentry "Desde IABD-20 (10.0.72.140:/srv/ubuntu-live)" {
-  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.140:/srv/ubuntu-live ip=dhcp quiet splash
+menuentry "Desde IABD-18 (10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP)" {
+  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP ip=dhcp quiet splash
   initrd /live/img1/initrd
 }
 menuentry "Desde NAS IABD (10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP)" {
@@ -284,6 +326,7 @@ paso "Resumen ($(( (SECONDS-T0)/60 )) min $(( (SECONDS-T0)%60 )) s)"
 # ═════════════════════════════════════════════════════════════════════════════
 echo "  ISO completa : $ISO_IES ($(du -h "$ISO_IES" | cut -f1))"
 [[ $SIN_CABINA -eq 0 ]] && echo "  Cabina       : $NFS"
+[[ $SIN_CABINA -eq 0 && $IABD18 -eq 1 ]] && echo "  Cabina IABD-18: $NFS_IABD18"
 echo "  ISO de red   : $ISO_RED ($(du -h "$ISO_RED" | cut -f1))"
 echo "  Log          : $LOG"
 if [[ $COHERENTE -eq 1 ]]; then

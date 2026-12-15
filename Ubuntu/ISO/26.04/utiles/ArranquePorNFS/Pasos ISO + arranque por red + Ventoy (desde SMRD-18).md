@@ -109,8 +109,8 @@ set timeout=10
 # 2 = NAS SMRV (10.0.32.253)
 set default=2
 
-menuentry "Desde IABD-20 (10.0.72.140:/srv/ubuntu-live)" {
-  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.140:/srv/ubuntu-live ip=dhcp quiet splash
+menuentry "Desde IABD-18 (10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP)" {
+  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP ip=dhcp quiet splash
   initrd /live/img1/initrd
 }
 menuentry "Desde NAS IABD (10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP)" {
