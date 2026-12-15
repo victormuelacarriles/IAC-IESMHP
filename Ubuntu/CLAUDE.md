@@ -164,7 +164,11 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   lo lanza** (v2.1: lo abre 1d). Después bloquea al usuario `ubuntu`: contraseña aleatoria
   (solo en `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin
   `NOPASSWD` de casper, regla polkit que niega instalar; claves de
-  `Autorizados.txt` en `/root/.ssh/authorized_keys`. **Escritorio sin iconos**
+  `Autorizados.txt` en `/root/.ssh/authorized_keys` **y en
+  `~ubuntu/.ssh/authorized_keys`** (v2.3, 2026-12-15: como la contraseña de
+  `ubuntu` es aleatoria, sin esto no se podría entrar como él por SSH;
+  `ssh ubuntu@IP` con clave sirve para diagnosticar su sesión gráfica).
+  **Escritorio sin iconos**
   (v2.2, 2026-12-14): borra todo lo de `~/Desktop` (incluido el icono «Instalar
   Ubuntu») y oculta los iconos automáticos de la extensión DING (`show-home`,
   `show-trash`, `show-network-volumes`, `show-volumes`). Sin bloqueo de pantalla.

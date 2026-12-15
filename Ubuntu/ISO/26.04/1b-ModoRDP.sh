@@ -39,7 +39,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="2.2-20261214"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d); 2.2: escritorio sin iconos (incluido el del instalador)
+VERSIONSCRIPT="2.3-20261215"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d); 2.2: escritorio sin iconos (incluido el del instalador); 2.3: claves de Autorizados.txt también para el usuario del Live (ssh ubuntu@IP)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -253,18 +253,35 @@ EOF
 systemctl try-reload-or-restart polkit.service 2>/dev/null || true
 log "  regla polkit /etc/polkit-1/rules.d/00-iac-modordp.rules instalada."
 
-# 4d. Acceso de mantenimiento: claves de Autorizados.txt para root por SSH.
+# 4d. Acceso de mantenimiento por SSH con clave: claves de Autorizados.txt para
+#     root Y para el usuario del Live. Como la contraseña de $USUARIO_LIVE es
+#     aleatoria (4a), sin esto no se podría entrar como él (solo root); con ello
+#     el profesorado entra con `ssh ${USUARIO_LIVE}@IP` para diagnosticar la
+#     sesión gráfica (la de root no sirve para hablar con GNOME del usuario).
 #     Sin repo clonado (copia embebida en la ISO, /iac-iesmhp/) se usa la que
 #     0a-CreaISO.sh dejó junto a este script.
 if [[ ! -s "$FICHERO_AUTORIZADOS" && -s "$_DIR/Autorizados.txt" ]]; then
     FICHERO_AUTORIZADOS="$_DIR/Autorizados.txt"
 fi
+# Instala las claves (sin comentarios ni líneas vacías) en el authorized_keys de
+# un usuario: $1 = usuario, $2 = su .ssh. Deduplica y deja permisos correctos.
+instala_claves() {
+    local usr="$1" dir="$2"
+    install -d -m 700 -o "$usr" -g "$usr" "$dir"
+    grep -vE '^[[:space:]]*(#|$)' "$FICHERO_AUTORIZADOS" >> "$dir/authorized_keys"
+    sort -u -o "$dir/authorized_keys" "$dir/authorized_keys"
+    chmod 600 "$dir/authorized_keys"
+    chown "$usr":"$usr" "$dir/authorized_keys"
+}
 if [[ -s "$FICHERO_AUTORIZADOS" ]]; then
-    install -d -m 700 /root/.ssh
-    grep -vE '^[[:space:]]*(#|$)' "$FICHERO_AUTORIZADOS" >> /root/.ssh/authorized_keys
-    sort -u -o /root/.ssh/authorized_keys /root/.ssh/authorized_keys
-    chmod 600 /root/.ssh/authorized_keys
+    instala_claves root /root/.ssh
     log "  claves de Autorizados.txt añadidas a /root/.ssh/authorized_keys (ssh root@IP)."
+    if [[ -n "$HOME_LIVE" && -d "$HOME_LIVE" ]]; then
+        instala_claves "$USUARIO_LIVE" "$HOME_LIVE/.ssh"
+        log "  claves de Autorizados.txt añadidas a $HOME_LIVE/.ssh/authorized_keys (ssh ${USUARIO_LIVE}@IP)."
+    else
+        warn "  No se encontró el home de $USUARIO_LIVE ($HOME_LIVE): solo acceso como root por SSH."
+    fi
 else
     warn "  No se encontró $FICHERO_AUTORIZADOS: solo se podrá entrar con la contraseña de $FICHERO_PASS_LIVE."
 fi
