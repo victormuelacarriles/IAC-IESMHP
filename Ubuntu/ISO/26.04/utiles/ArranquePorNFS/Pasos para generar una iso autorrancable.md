@@ -37,8 +37,8 @@ fi
 set timeout=10
 set default=0
 
-menuentry "Desde IABD-18 (10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP)" {
-  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP ip=dhcp quiet splash
+menuentry "Desde IABD-16 (10.0.72.136:/srv/LiveCDs/Ubuntu26.04-IESMHP)" {
+  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.136:/srv/LiveCDs/Ubuntu26.04-IESMHP ip=dhcp quiet splash
   initrd /live/img1/initrd
 }
 menuentry "Desde NAS IABD(10.0.72.253:/srv/ubuntu-live)" {

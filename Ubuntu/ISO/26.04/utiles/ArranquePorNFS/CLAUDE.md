@@ -50,7 +50,7 @@ Servidores NFS que aparecen en los ficheros:
 | `10.0.72.253` | `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` | NAS IABD |
 | `10.0.32.253` | `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` | NAS SMRV |
 | `10.0.1.100`  | `/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` | NAS Centro (antes `10.0.1.253`; cambiado el 2026-12-14) |
-| `10.0.72.138` | `/srv/LiveCDs/Ubuntu26.04-IESMHP` | IABD-18 (1ª entrada del menú desde 2026-12-15; se prepara con `configura-nfs-iabd18.sh`). Antes era IABD-20 `10.0.72.140:/srv/ubuntu-live`. |
+| `10.0.72.136` | `/srv/LiveCDs/Ubuntu26.04-IESMHP` | IABD-16 (1ª entrada del menú desde 2026-12-15; se prepara con `configura-nfs-iabdXX.sh`). Antes (ese mismo día) fue IABD-18 `10.0.72.138`, y antes IABD-20 `10.0.72.140:/srv/ubuntu-live`. |
 
 Para ver qué exporta un servidor: `showmount -e 10.0.72.253`.
 
@@ -61,7 +61,7 @@ Para ver qué exporta un servidor: `showmount -e 10.0.72.253`.
 | Fichero | Qué es |
 |---------|--------|
 | `GeneraISOsYCabina.sh` | **Todo en un comando (2026-12-14)**: automatiza los pasos 1-3c de la receta de abajo — ISO IESMHP completa, volcado a la cabina NFS y ISO de red — con las mismas protecciones. Ver sección propia. |
-| `configura-nfs-iabd18.sh` | **Prepara IABD-18 como servidor NFS (2026-12-15)**: se ejecuta **en IABD-18**; instala `nfs-kernel-server`, exporta `/srv/LiveCDs/Ubuntu26.04-IESMHP` (la 1ª entrada del menú) y, de último paso, **copia la imagen desde el NAS IABD** (`10.0.72.253`) por la red local. `--sin-copia` solo exporta; `--quitar` retira la exportación. Ver sección propia. |
+| `configura-nfs-iabdXX.sh` | **Prepara ESTE equipo como servidor NFS (2026-12-15)**: se ejecuta **en el equipo que será cabina** (IABD-16, IABD-18…); detecta su **nombre** y su **aula por IP**, instala `nfs-kernel-server`, exporta `/srv/LiveCDs/Ubuntu26.04-IESMHP` (la 1ª entrada del menú) y, de último paso, **copia la imagen desde el NAS del aula** (IABD `10.0.72.253`, SMRV `10.0.32.253`, resto Centro `10.0.1.100`) por la red local. `--sin-copia` solo exporta; `--quitar` retira la exportación. Ver sección propia. |
 | `Pasos ISO + arranque por red + Ventoy (desde SMRD-18).md` | **Receta completa y probada (2026-12-01)**: generar la ISO IESMHP, volcarla a la cabina SMRV con `rsync` protegido, crear `usb-nfs` desde la propia ISO (`xorriso -extract`, sin montar el NFS), generar la ISO de red, probar en VM (**Bridged, no NAT**) y llevarla en USB (Rufus DD o **Ventoy**, este último sin probar). **Empezar por aquí.** |
 | `grub-nfs-live.sh` | **Opción A.** Script que reconfigura GRUB del equipo para arrancar el Live por NFS. Con `--restaurar` lo deshace. |
 | `Pasos para conectar desde Win a Linux el script.txt` | Chuleta para copiar `grub-nfs-live.sh` por SSH (desde PowerShell o desde Linux) a un equipo y ejecutarlo como root. |
@@ -104,19 +104,21 @@ sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsY
   Si algo difiere, sale con código 1.
 - `trap` que desmonta siempre; las ISOs y `~/usb-nfs` quedan a nombre del usuario
   (no de root). Log: `/var/log/IAC-IESMHP/GeneraISOsYCabina.log`.
-- **No vuelca a la cabina de IABD-18** (la 1ª entrada del menú). Hacerlo desde
-  SMRD-18 cruzaría la red entre aulas y es lento; en su lugar, IABD-18 se puebla
-  copiando del NAS IABD por su red local con `configura-nfs-iabd18.sh`. (Hubo un
+- **No vuelca a la cabina de IABD-16** (la 1ª entrada del menú). Hacerlo desde
+  SMRD-18 cruzaría la red entre aulas y es lento; en su lugar, IABD-16 se puebla
+  copiando del NAS IABD por su red local con `configura-nfs-iabdXX.sh`. (Hubo un
   flag `--iabd18` el 2026-12-15; retirado el mismo día por lento.)
 
-## `configura-nfs-iabd18.sh` — IABD-18 como servidor NFS (2026-12-15)
+## `configura-nfs-iabdXX.sh` — equipo como servidor NFS (2026-12-15)
 
-Se ejecuta **en IABD-18** (10.0.72.138), como root:
+Se ejecuta **en el equipo que será cabina** (IABD-16, IABD-18… el que sea), como
+root. **Detecta su nombre** (`hostnamectl`) y su **aula por el 3er octeto de la
+IP**, así que el mismo script vale para cualquier equipo:
 
 ```bash
-sudo bash configura-nfs-iabd18.sh             # instala, exporta y copia del NAS IABD
-sudo bash configura-nfs-iabd18.sh --sin-copia # solo instala y exporta (no copia)
-sudo bash configura-nfs-iabd18.sh --quitar    # retira la exportación
+sudo bash configura-nfs-iabdXX.sh             # instala, exporta y copia del NAS del aula
+sudo bash configura-nfs-iabdXX.sh --sin-copia # solo instala y exporta (no copia)
+sudo bash configura-nfs-iabdXX.sh --quitar    # retira la exportación
 ```
 
 - Instala `nfs-kernel-server` + `nfs-common` + `rsync`, crea
@@ -124,17 +126,19 @@ sudo bash configura-nfs-iabd18.sh --quitar    # retira la exportación
   `rw,sync,no_subtree_check,no_root_squash,insecure` (`insecure` para clientes
   con puerto de origen > 1024, p. ej. VM en NAT). La exportación va en un fichero
   propio `/etc/exports.d/iac-live.exports` (no toca `/etc/exports`).
-- **Último paso — copia la imagen del NAS IABD**: monta `NFS_ORIGEN`
-  (`10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP` por defecto) en
-  solo lectura y, **solo si tiene la imagen** (`casper/vmlinuz` + `.disk/info`),
-  hace `rsync -a --delete` a `/srv/LiveCDs/Ubuntu26.04-IESMHP`. Es rápido (IABD-18
-  y el NAS IABD están en la misma aula). Si el NAS no responde o aún no tiene la
-  imagen, **avisa y no copia** (la protección evita vaciar el recurso); se repite
-  el script cuando el NAS ya la tenga. Flujo: primero `GeneraISOsYCabina.sh`
-  vuelca al NAS IABD (`NFS=10.0.72.253:… ./GeneraISOsYCabina.sh`), luego este
-  script en IABD-18.
-- Parámetros por entorno: `EXPORT_DIR`, `RED`, `OPCIONES`, `NFS_ORIGEN`.
-  Idempotente, headless. Comprobar: `showmount -e 10.0.72.138`.
+- **Último paso — copia la imagen del NAS del aula**: según el 3er octeto de la
+  IP del equipo elige el NAS (IABD `10.0.72.x` → `10.0.72.253`; SMRD/SMRV
+  `10.0.32.x` → `10.0.32.253`; resto → Centro `10.0.1.100`), monta `NFS_ORIGEN`
+  en solo lectura y, **solo si tiene la imagen** (`casper/vmlinuz` + `.disk/info`),
+  hace `rsync -a --delete` a `/srv/LiveCDs/Ubuntu26.04-IESMHP`. Es rápido (el
+  equipo y el NAS de su aula están en la misma red). Si el NAS no responde o aún
+  no tiene la imagen, **avisa y no copia** (la protección evita vaciar el
+  recurso); se repite el script cuando el NAS ya la tenga. Flujo: primero
+  `GeneraISOsYCabina.sh` vuelca al NAS del aula (`NFS=10.0.72.253:… ./GeneraISOsYCabina.sh`),
+  luego este script en el equipo cabina.
+- Parámetros por entorno: `EXPORT_DIR`, `RED`, `OPCIONES`, `NFS_ORIGEN` (este
+  último fuerza el NAS si no quieres la autodetección por aula).
+  Idempotente, headless. Comprobar: `showmount -e <IP del equipo>`.
 
 ## Opción A — `grub-nfs-live.sh`
 
@@ -234,10 +238,11 @@ recupera los permisos de ejecución) y lanza `update-grub`. **No** borra
   `GeneraISOsYCabina.sh` v1.1 lo sustituye solo en un `~/usb-nfs/boot/grub/grub.cfg`
   antiguo (deja copia `grub.cfg.antes-bios-*`) y `crea-iso-arranque-nfs.sh`
   avisa si el `grub.cfg` aún contiene `halt`.
-- Menú: `timeout=10`, `default=0` en el `.md` antiguo (**`default=2` = NAS SMRV** en la receta de 2026-12-01), con 4 entradas (IABD-18, NAS IABD, NAS SMRV,
+- Menú: `timeout=10`, `default=0` en el `.md` antiguo (**`default=2` = NAS SMRV** en la receta de 2026-12-01), con 4 entradas (IABD-16, NAS IABD, NAS SMRV,
   NAS Centro). Todas usan el mismo `live/img1` (kernel único). La 1ª entrada era
-  IABD-20 `10.0.72.140:/srv/ubuntu-live`; desde 2026-12-15 es IABD-18
-  `10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP`.
+  IABD-20 `10.0.72.140:/srv/ubuntu-live`; desde 2026-12-15 es IABD-16
+  `10.0.72.136:/srv/LiveCDs/Ubuntu26.04-IESMHP` (ese mismo día pasó un rato por
+  IABD-18 `10.0.72.138`).
 - **`.disk/info` es obligatorio**: el `grubx64.efi` firmado de la ISO de Ubuntu
   localiza su volumen buscando ese fichero y luego carga `/boot/grub/grub.cfg`.
   Sin él, GRUB no encuentra el menú.
@@ -289,8 +294,8 @@ El 2026-11-30 la ISO no se llegó a montar en `/mnt/iso` y un `rsync -a --delete
 ## Requisito "sin monitor" (ver `CLAUDE.md` raíz)
 
 - Los menús de GRUB tienen un timeout finito (5 s en la opción A, 10 s en la B):
-  no esperan ninguna tecla. En la opción B la entrada por defecto es la primera
-  (**IABD-18**); en otra aula, sin nadie que elija, arrancará contra ese
+  no esperan ninguna tecla. En la opción B la primera entrada es **IABD-16**
+  (el `default` de la receta de 2026-12-01 es la 2 = NAS SMRV); en otra aula, sin nadie que elija, arrancará contra ese
   servidor. Para un aula concreta conviene poner su NAS como `default`.
 - **Cuidado (comprobar)**: en la ISO IESMHP, la instalación arranca con un
   **autostart de la sesión GNOME** del Live (`iac-iesmhp-launch.sh` →

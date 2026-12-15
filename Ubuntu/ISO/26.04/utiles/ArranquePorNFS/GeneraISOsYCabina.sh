@@ -28,10 +28,10 @@
 #    USBNFS      ~/usb-nfs
 #    ISO_RED     ~/Descargas/InstalacionDesdeRed-AAAAMMDD.iso (sin tilde, por Ventoy)
 #  (~ = home del usuario que hace sudo, no /root.)
-#  La 1ª entrada del menú de la ISO de red es IABD-18
-#  (10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP). Para poblar ESA cabina se usa
-#  configura-nfs-iabd18.sh EN IABD-18, que copia la imagen del NAS IABD por la
-#  red local (rápido); este script NO vuelca a IABD-18 (sería por la red entre
+#  La 1ª entrada del menú de la ISO de red es IABD-16
+#  (10.0.72.136:/srv/LiveCDs/Ubuntu26.04-IESMHP). Para poblar ESA cabina se usa
+#  configura-nfs-iabdXX.sh EN ESE equipo, que copia la imagen del NAS del aula por
+#  la red local (rápido); este script NO vuelca a IABD-16 (sería por la red entre
 #  aulas, lento).
 #
 #  Herramienta MANUAL del operador: fuera de la cadena automática. Log en
@@ -39,7 +39,7 @@
 # =============================================================================
 set -euo pipefail
 
-VERSIONSCRIPT="1.3-20261215"   # 1.3: revertido --iabd18 (volcar a IABD-18 desde aquí era lento; ahora lo hace configura-nfs-iabd18.sh copiando del NAS IABD por red local); 1ª entrada del menú = IABD-18; 1.1: ISO de red también en BIOS (solo modo RDP); quita el bloque «halt» del grub.cfg antiguo
+VERSIONSCRIPT="1.4-20261215"   # 1.4: 1ª entrada del menú = IABD-16 (10.0.72.136); el servidor NFS se prepara con configura-nfs-iabdXX.sh; 1.3: revertido --iabd18 (volcar desde aquí era lento; ahora lo hace configura-nfs-iabdXX.sh copiando del NAS del aula por red local); 1.1: ISO de red también en BIOS (solo modo RDP); quita el bloque «halt» del grub.cfg antiguo
 
 # ── Ayuda ────────────────────────────────────────────────────────────────────
 ayuda() { sed -n '3,/^# =====/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0; }
@@ -229,8 +229,8 @@ set timeout=10
 # 2 = NAS SMRV (10.0.32.253)
 set default=2
 
-menuentry "Desde IABD-18 (10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP)" {
-  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.138:/srv/LiveCDs/Ubuntu26.04-IESMHP ip=dhcp quiet splash
+menuentry "Desde IABD-16 (10.0.72.136:/srv/LiveCDs/Ubuntu26.04-IESMHP)" {
+  linux /live/img1/vmlinuz boot=casper netboot=nfs nfsroot=10.0.72.136:/srv/LiveCDs/Ubuntu26.04-IESMHP ip=dhcp quiet splash
   initrd /live/img1/initrd
 }
 menuentry "Desde NAS IABD (10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP)" {
