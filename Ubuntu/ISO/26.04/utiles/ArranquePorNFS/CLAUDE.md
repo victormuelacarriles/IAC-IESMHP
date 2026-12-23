@@ -81,7 +81,7 @@ equipo de desarrollo (SMRD-18):
 cd /home/vmuela/CopiaGitHub/IAC-IESMHP/Ubuntu/ISO/26.04/utiles/ArranquePorNFS
 sudo ./GeneraISOsYCabina.sh              # todo
 sudo ./GeneraISOsYCabina.sh --sin-iso    # reusa ~/Descargas/mi-ubuntu.iso
-sudo ./GeneraISOsYCabina.sh --sin-cabina # solo las dos ISOs, sin tocar la cabina
+sudo ./GeneraISOsYCabina.sh --sin-cabina # solo las dos ISOs, sin tocar la cabina ni la carpeta NFS local
 sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsYCabina.sh  # otra cabina
 ```
 
@@ -93,6 +93,12 @@ sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsY
 - **2.** Monta la ISO y la cabina (`vers=3`) en **temporales** y hace `rsync -a
   --delete` **solo** si los dos montajes existen y la ISO tiene `casper/vmlinuz` y
   `.disk/info` (protección del 2026-11-30). Muestra `.disk/info` antes y después.
+  - **También a este equipo** (v1.5, 2026-12-23): si exporta `NFS_LOCAL`
+    (`/srv/LiveCDs/Ubuntu26.04-IESMHP`, ver `configura-nfs-iabdXX.sh`), copia ahí la
+    misma imagen. Lanzado en IABD-16 deja lista la 1ª entrada del menú.
+  - **Cabina apagada** (v1.5): mira antes el puerto 2049 (el `mount` tardaría
+    minutos), avisa, hace todo lo demás y termina con código 1. Cuando responda:
+    `sudo ./GeneraISOsYCabina.sh --sin-iso`.
 - **3.** Extrae `EFI/boot`, `.disk/info`, `vmlinuz` e `initrd` de la ISO a `~/usb-nfs`;
   **conserva** el `grub.cfg` si existe (si no, crea el de la receta, `default=2`)
   salvo el bloque antiguo que apagaba en BIOS, que cambia por el aviso de «solo
@@ -100,11 +106,13 @@ sudo NFS=10.0.72.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP ./GeneraISOsY
   genera `~/Descargas/InstalacionDesdeRed-AAAAMMDD.iso` (si ya hay una de ese día,
   añade `-HHMM`).
 - **4.** Comprueba que `vmlinuz`/`initrd` son idénticos (md5) en ISO de red, ISO
-  IESMHP y cabina, y que los `*.squashfs` tienen el mismo tamaño en la cabina.
+  IESMHP y cabina, y que los `*.squashfs` tienen el mismo tamaño en la cabina
+  y en la carpeta NFS local.
   Si algo difiere, sale con código 1.
 - `trap` que desmonta siempre; las ISOs y `~/usb-nfs` quedan a nombre del usuario
   (no de root). Log: `/var/log/IAC-IESMHP/GeneraISOsYCabina.log`.
-- **No vuelca a la cabina de IABD-16** (la 1ª entrada del menú). Hacerlo desde
+- **No vuelca a la cabina de IABD-16** (la 1ª entrada del menú) si se lanza desde otro
+  equipo. Hacerlo desde
   SMRD-18 cruzaría la red entre aulas y es lento; en su lugar, IABD-16 se puebla
   copiando del NAS IABD por su red local con `configura-nfs-iabdXX.sh`. (Hubo un
   flag `--iabd18` el 2026-12-15; retirado el mismo día por lento.)

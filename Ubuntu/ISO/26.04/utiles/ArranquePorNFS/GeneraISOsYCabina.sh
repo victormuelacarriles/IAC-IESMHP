@@ -7,7 +7,10 @@
 #
 #    1. Genera la ISO IESMHP completa con 0a-CreaISO.sh  (~6 GB).
 #    2. Vuelca su CONTENIDO a la cabina NFS (rsync --delete, con las
-#       comprobaciones que evitan vaciar la cabina si la ISO no se montó).
+#       comprobaciones que evitan vaciar la cabina si la ISO no se montó) y,
+#       si ESTE equipo exporta NFS_LOCAL (configura-nfs-iabdXX.sh), también ahí.
+#       Si la cabina no responde, avisa, sigue con lo demás y termina con error:
+#       cuando vuelva, repetir con --sin-iso.
 #    3. Prepara ~/usb-nfs con el cargador UEFI + kernel + initrd de ESA ISO y
 #       genera la ISO pequeña de arranque por red (~120 MB).
 #    4. Comprueba que kernel e initrd son idénticos en la ISO de red, la ISO
@@ -25,6 +28,7 @@
 #    ISO_BASE    ~/Descargas/ubuntu-26.04*-desktop-amd64.iso (la más reciente)
 #    ISO_IES     ~/Descargas/mi-ubuntu.iso
 #    NFS         10.0.32.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP (cabina SMRV)
+#    NFS_LOCAL   /srv/LiveCDs/Ubuntu26.04-IESMHP (solo si este equipo la exporta)
 #    USBNFS      ~/usb-nfs
 #    ISO_RED     ~/Descargas/InstalacionDesdeRed-AAAAMMDD.iso (sin tilde, por Ventoy)
 #  (~ = home del usuario que hace sudo, no /root.)
@@ -39,7 +43,7 @@
 # =============================================================================
 set -euo pipefail
 
-VERSIONSCRIPT="1.4-20261215"   # 1.4: 1ª entrada del menú = IABD-16 (10.0.72.136); el servidor NFS se prepara con configura-nfs-iabdXX.sh; 1.3: revertido --iabd18 (volcar desde aquí era lento; ahora lo hace configura-nfs-iabdXX.sh copiando del NAS del aula por red local); 1.1: ISO de red también en BIOS (solo modo RDP); quita el bloque «halt» del grub.cfg antiguo
+VERSIONSCRIPT="1.5-20261223"   # 1.5: copia también a la carpeta NFS de este equipo, si la exporta; si la cabina no responde, avisa y sigue con lo demás; 1.4: 1ª entrada del menú = IABD-16 (10.0.72.136); el servidor NFS se prepara con configura-nfs-iabdXX.sh; 1.3: revertido --iabd18 (volcar desde aquí era lento; ahora lo hace configura-nfs-iabdXX.sh copiando del NAS del aula por red local); 1.1: ISO de red también en BIOS (solo modo RDP); quita el bloque «halt» del grub.cfg antiguo
 
 # ── Ayuda ────────────────────────────────────────────────────────────────────
 ayuda() { sed -n '3,/^# =====/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0; }
@@ -76,6 +80,11 @@ if [[ -z "${ISO_BASE:-}" ]]; then
 fi
 ISO_IES="${ISO_IES:-$DESCARGAS/mi-ubuntu.iso}"
 NFS="${NFS:-10.0.32.253:/mnt/DiscosRapidos/LiveCDs/Ubuntu26.04-IESMHP}"
+NFS_LOCAL="${NFS_LOCAL:-/srv/LiveCDs/Ubuntu26.04-IESMHP}"
+if [[ $SIN_CABINA -eq 1 || ! -d "$NFS_LOCAL" ]] \
+    || ! exportfs -v 2>/dev/null | grep -qE "^${NFS_LOCAL}([[:space:]]|\$)"; then
+    NFS_LOCAL=""
+fi
 USBNFS="${USBNFS:-$HOME_U/usb-nfs}"
 if [[ -z "${ISO_RED:-}" ]]; then
     ISO_RED="$DESCARGAS/InstalacionDesdeRed-$(date +%Y%m%d).iso"
@@ -94,11 +103,13 @@ aviso(){ echo -e "${AMARILLO}[!]${NC} $*"; }
 fallo(){ echo -e "${ROJO}[ERROR]${NC} $*"; exit 1; }
 
 T0=$SECONDS
+CABINA_PENDIENTE=0
 echo -e "${NEGRITA}=== GeneraISOsYCabina.sh (vs$VERSIONSCRIPT) — $(date) ===${NC}"
 echo "  Repo     : $REPO"
 echo "  ISO base : ${ISO_BASE:-<no encontrada>}"
 echo "  ISO IES  : $ISO_IES$([[ $SIN_ISO -eq 1 ]] && echo '  (se reusa)')"
 echo "  Cabina   : $NFS$([[ $SIN_CABINA -eq 1 ]] && echo '  (no se toca)')"
+echo "  NFS local: ${NFS_LOCAL:-<no se copia>}"
 echo "  usb-nfs  : $USBNFS"
 echo "  ISO red  : $ISO_RED"
 
@@ -174,10 +185,15 @@ paso "2. Volcar el contenido a la cabina NFS"
 if [[ $SIN_CABINA -eq 1 ]]; then
     aviso "--sin-cabina: no se toca $NFS. Ojo: la ISO de red solo arranca si la cabina tiene ESTA imagen."
 else
+    # Con el servidor apagado, mount tardaría minutos: se mira antes el puerto.
     MNT_NAS="$(mktemp -d /tmp/cabina.XXXXXX)"
-    mount -t nfs -o rw,vers=3 "$NFS" "$MNT_NAS" || fallo "No se pudo montar la cabina $NFS"
+    if ! timeout 5 bash -c "exec 3<>/dev/tcp/${NFS%%:*}/2049" 2>/dev/null \
+        || ! timeout 60 mount -t nfs -o rw,vers=3 "$NFS" "$MNT_NAS"; then
+        rmdir "$MNT_NAS" 2>/dev/null || true
+        MNT_NAS=""; CABINA_PENDIENTE=1
+        aviso "No se puede montar la cabina $NFS (¿apagada o sin ruta?): NO se ha actualizado."
     # ⚠ rsync lleva --delete: SOLO si las dos cosas están montadas y la ISO tiene casper/.
-    if findmnt "$MNT_ISO" >/dev/null && findmnt "$MNT_NAS" >/dev/null \
+    elif findmnt "$MNT_ISO" >/dev/null && findmnt "$MNT_NAS" >/dev/null \
        && [[ -f "$MNT_ISO/casper/vmlinuz" && -f "$MNT_ISO/.disk/info" ]]; then
         echo "  Antes en la cabina: $(cat "$MNT_NAS/.disk/info" 2>/dev/null || echo '<vacía>')"
         rsync -a --delete --info=progress2 "$MNT_ISO/" "$MNT_NAS/" || fallo "rsync a la cabina falló."
@@ -186,6 +202,13 @@ else
     else
         fallo "NO COPIO: algún montaje no está bien (protección contra vaciar la cabina)."
     fi
+fi
+if [[ -n "$NFS_LOCAL" ]]; then
+    findmnt "$MNT_ISO" >/dev/null && [[ -f "$MNT_ISO/casper/vmlinuz" && -f "$MNT_ISO/.disk/info" ]] \
+        || fallo "NO COPIO a $NFS_LOCAL: la ISO no está bien montada."
+    rsync -a --delete --info=progress2 "$MNT_ISO/" "$NFS_LOCAL/" || fallo "rsync a $NFS_LOCAL falló."
+    sync
+    ok "Carpeta NFS de este equipo actualizada: $NFS_LOCAL"
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -273,25 +296,33 @@ for f in vmlinuz initrd; do
     fi
 done
 rm -rf "$TMPRED"
-if [[ -n "$MNT_NAS" ]]; then
+for destino in "$MNT_NAS" "$NFS_LOCAL"; do
+    [[ -n "$destino" ]] || continue
+    nombre="$NFS"; [[ "$destino" == "$NFS_LOCAL" ]] && nombre="$NFS_LOCAL"
+    MAL=0
+    for f in vmlinuz initrd; do
+        cmp -s "$MNT_ISO/casper/$f" "$destino/casper/$f" || { aviso "$f distinto en $nombre"; MAL=1; }
+    done
     for sq in "$MNT_ISO"/casper/*.squashfs; do
         n="$(basename "$sq")"
-        if [[ "$(stat -c %s "$sq")" == "$(stat -c %s "$MNT_NAS/casper/$n" 2>/dev/null)" ]]; then
-            ok "squashfs $n: mismo tamaño en la cabina"
-        else
-            aviso "squashfs $n: tamaño distinto en la cabina"; COHERENTE=0
-        fi
+        [[ "$(stat -c %s "$sq")" == "$(stat -c %s "$destino/casper/$n" 2>/dev/null)" ]] \
+            || { aviso "squashfs $n: tamaño distinto en $nombre"; MAL=1; }
     done
-fi
+    if [[ $MAL -eq 0 ]]; then ok "$nombre: kernel, initrd y squashfs coinciden con la ISO"; else COHERENTE=0; fi
+done
 
 # ═════════════════════════════════════════════════════════════════════════════
 paso "Resumen ($(( (SECONDS-T0)/60 )) min $(( (SECONDS-T0)%60 )) s)"
 # ═════════════════════════════════════════════════════════════════════════════
 echo "  ISO completa : $ISO_IES ($(du -h "$ISO_IES" | cut -f1))"
-[[ $SIN_CABINA -eq 0 ]] && echo "  Cabina       : $NFS"
+[[ $SIN_CABINA -eq 0 ]] && echo "  Cabina       : $NFS$([[ $CABINA_PENDIENTE -eq 1 ]] && echo '  ← PENDIENTE')"
+[[ -n "$NFS_LOCAL" ]] && echo "  NFS local    : $NFS_LOCAL"
 echo "  ISO de red   : $ISO_RED ($(du -h "$ISO_RED" | cut -f1))"
 echo "  Log          : $LOG"
-if [[ $COHERENTE -eq 1 ]]; then
+if [[ $CABINA_PENDIENTE -eq 1 ]]; then
+    aviso "Falta la cabina $NFS. Cuando responda: sudo $0 --sin-iso"
+    exit 1
+elif [[ $COHERENTE -eq 1 ]]; then
     ok "Todo coherente. Prueba en VM: UEFI + red en BRIDGED (nunca NAT)."
 else
     aviso "Hay diferencias: la ISO de red podría no arrancar contra esa cabina."

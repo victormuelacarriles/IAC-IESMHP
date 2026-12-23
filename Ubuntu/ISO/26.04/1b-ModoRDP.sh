@@ -43,7 +43,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="2.5-20261223"   # 2.5: sin otras aplicaciones hasta identificarse; 2.4: Remmina sin agrupar pestañas (tab_mode=3); 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d); 2.2: escritorio sin iconos (incluido el del instalador); 2.3: claves de Autorizados.txt también para el usuario del Live (ssh ubuntu@IP)
+VERSIONSCRIPT="2.6-20261223"   # 2.6: ssh root@IP con clave vuelve a funcionar (passwd -l lo impedía); 2.5: sin otras aplicaciones hasta identificarse; 2.4: Remmina sin agrupar pestañas (tab_mode=3); 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d); 2.2: escritorio sin iconos (incluido el del instalador); 2.3: claves de Autorizados.txt también para el usuario del Live (ssh ubuntu@IP)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -262,8 +262,10 @@ for f in /etc/sudoers.d/*; do
 done
 # Credenciales de sudo en caché (la terminal del Live acaba de usar sudo).
 rm -rf /run/sudo/ts/* /var/run/sudo/ts/* 2>/dev/null || true
-# Sin acceso a root por contraseña.
-passwd -l root >/dev/null 2>&1 || true
+# Sin acceso a root por contraseña: «*» no coincide con ninguna. No vale
+# `passwd -l`: deja la cuenta «locked» y el sshd del Live (sin UsePAM) la rechaza
+# aunque la clave de Autorizados.txt sea correcta.
+usermod -p '*' root || true
 
 # 4c. polkit: el usuario del Live no puede instalar ni tocar el sistema.
 #     (Fuera del grupo sudo, auth_admin pediría la contraseña de root, que está

@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.9-20261223"       #Versión del script (1.9: embebe 1e-ConvierteWebp.py y la extensión GNOME iac-bloqueo; 1.8: embebe la extensión GNOME iac-captura (captura sin destello); 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
+VERSIONSCRIPT="1.10-20261223"      #Versión del script (1.10: la actualización de paquetes ignora el origen file:/cdrom, que la hacía fallar siempre; 1.9: embebe 1e-ConvierteWebp.py y la extensión GNOME iac-bloqueo; 1.8: embebe la extensión GNOME iac-captura (captura sin destello); 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -227,6 +227,18 @@ actualizar_paquetes_squashfs() {
         [[ -f "${CHROOT_DIR}/etc/resolv.conf" ]] || touch "${CHROOT_DIR}/etc/resolv.conf"
         montar "${CHROOT_DIR}/etc/resolv.conf" --bind "$(readlink -f /etc/resolv.conf)"
     fi
+
+    # El Live trae como origen de paquetes el propio CD (cdrom.sources, URI
+    # file:/cdrom). Aquí no está montado y apt-get update falla ENTERO: la ISO
+    # salía sin actualizar y sin git. Se tapa con un fichero vacío (bind mount),
+    # así que en la imagen queda tal cual.
+    local fuente
+    : > "${WORK_DIR}/fuente_vacia"
+    for fuente in "${CHROOT_DIR}"/etc/apt/sources.list.d/*; do
+        [[ -f "$fuente" ]] && grep -qE '(cdrom:|file:/+cdrom)' "$fuente" || continue
+        montar "$fuente" --bind "${WORK_DIR}/fuente_vacia"
+        log "  Origen de paquetes ignorado al crear la ISO: $(basename "$fuente")"
+    done
 
     # Que ningún postinst arranque servicios dentro del chroot
     printf '#!/bin/sh\nexit 101\n' > "${CHROOT_DIR}/usr/sbin/policy-rc.d"

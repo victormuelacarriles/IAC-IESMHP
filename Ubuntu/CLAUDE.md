@@ -151,6 +151,10 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 - **`git` ya viene en la ISO** (0a-CreaISO.sh v1.6: `apt-get install git` en el
   chroot del squashfs): 0b solo lo instala por red si faltara. El clonado del
   repo no depende de un `apt install` en caliente.
+- **Paquetes al día en la ISO** (0a-CreaISO.sh v1.10, 2026-12-23): el Live trae como
+  origen de paquetes `file:/cdrom`, que al crear la ISO no existe y hacía fallar
+  **entero** el `apt-get update`: la ISO salía sin actualizar y sin git. Ahora se tapa
+  durante la actualización (en la imagen queda igual).
 
 ### 1b-ModoRDP.sh + 1c-ModoRDPresto.sh + 1d-ModoRDPusuario.sh + 1e-ModoRDPcapturas.sh — Live CD como cliente ligero RDP
 - **Orden (2026-12-14)**: al pulsar R, 1b (rápido) y enseguida **1d pregunta el
@@ -164,7 +168,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   terminales). 1d lo borra al validar. Sin terminal, 1d deja permitido solo Remmina.
   La extensión tiene que venir en la ISO (`0a` v1.9): GNOME Shell no carga las que se
   añaden con la sesión abierta. Si no se activa, 1b lo avisa y sigue sin bloqueo.
-- **1b (v2.5) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
+- **1b (v2.6) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
   `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
   destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
   ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa; sin agrupar
@@ -175,7 +179,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `Autorizados.txt` en `/root/.ssh/authorized_keys` **y en
   `~ubuntu/.ssh/authorized_keys`** (v2.3, 2026-12-15: como la contraseña de
   `ubuntu` es aleatoria, sin esto no se podría entrar como él por SSH;
-  `ssh ubuntu@IP` con clave sirve para diagnosticar su sesión gráfica).
+  `ssh ubuntu@IP` con clave sirve para diagnosticar su sesión gráfica). Root queda
+  sin contraseña válida con `usermod -p '*'`; ⚠ **no usar `passwd -l root`** (v2.6): el
+  sshd del Live rechaza la cuenta bloqueada aunque la clave sea correcta.
   **Escritorio sin iconos**
   (v2.2, 2026-12-14): borra todo lo de `~/Desktop` (incluido el icono «Instalar
   Ubuntu») y oculta los iconos automáticos de la extensión DING (`show-home`,
@@ -270,10 +276,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   NAS o el montaje fallan, reintenta cada minuto; nunca pregunta. Variables en
   `comun.sh` (`NAS_*`, `CAPTURAS_INTERVALO`, `PREFIJO_CAPTURAS`,
   `FICHERO_CRED_MODORDP`, `FICHERO_SESION_MODORDP`). `cifs-utils`
-  se incluye en la ISO (`0a-CreaISO.sh` v1.5). ⚠ **Por validar en el Live real**
-  (v1.3): que la extensión se habilite y capture sin destello; si no, 1e cae al
-  portal (destello) y lo avisa en el log. La prueba local la bloqueó el control
-  de permisos (no se pudo capturar la sesión del propietario).
+  se incluye en la ISO (`0a-CreaISO.sh` v1.5). **Validado en VM** con la
+  ISO del 2026-12-23: la extensión se habilita y captura, sin recurrir al portal
+  (con AD y NAS simulados; falta con los del centro).
   - ⛔ **PENDIENTE DE RESOLVER — permisos de la carpeta del NAS** (2026-12-14):
     se quiere que la subcarpeta `<usuario>` solo sea accesible por el propio
     usuario, los administradores y los grupos `IESMHP\grupodepinformatica` y
