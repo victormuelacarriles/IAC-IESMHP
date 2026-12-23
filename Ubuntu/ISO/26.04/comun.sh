@@ -78,7 +78,15 @@ DOMINIO_NETBIOS_AD="IESMHP"   # para CIFS se prueba primero este y luego DOMINIO
 NAS_OCTETO="253"
 NAS_IP_RESPALDO="10.0.1.100"
 NAS_RUTA_CAPTURAS="PruebaRapidosX3/Actividad/Capturas"   # \\NAS\PruebaRapidosX3\Actividad\Capturas
-CAPTURAS_INTERVALO=30         # segundos entre capturas (desde que el alumno se identifica)
+CAPTURAS_INTERVALO=30         # segundos entre capturas que se suben al NAS
+CAPTURAS_LOCAL_INTERVALO=5    # segundos entre capturas en el equipo del alumno (se conservan hasta apagar)
+DIR_CAPTURAS_LOCAL="/var/lib/iac-capturas"               # en el Live está en memoria; solo root
+# Supervisión desde el equipo del profesor (1f) y de los alumnos (1g). El puerto es
+# menor que 1024 para que en modo RDP solo pueda abrirlo root.
+PUERTO_CLAVE_PROFESOR=922
+BUSCA_PROFESOR_INTERVALO=10   # segundos entre consultas de cada alumno
+RECOGIDA_INTERVALO=10         # segundos entre recogidas de capturas del profesor
+VIGILA_CLAVES_INTERVALO=30    # segundos entre comprobaciones de que solo hay una clave
 FICHERO_CRED_MODORDP="/run/iac-modordp/credenciales"     # 1d lo escribe, 1e lo lee y lo borra
 FICHERO_SESION_MODORDP="/run/iac-modordp/sesion"         # 1d escribe usuario= y tipo= (P/A); lo leen 1c y 1e
 # Mientras exista, la extensión iac-bloqueo@iesmhp.local cierra toda aplicación que

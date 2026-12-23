@@ -49,7 +49,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.6-20261223"   # 1.6: profesor con sudo sin contraseña, su contraseña del dominio en el Live y bloqueo de pantalla; libera las aplicaciones al validar; 1.5: equipo → RDP-<usuario>; profesor: sin capturas ni desinstalar; 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar; 1.2: credenciales para 1e (capturas); 1.3: aviso de monitorización antes de abrir Remmina; 1.4: el bind LDAP, en 1d-BindAD.py aparte
+VERSIONSCRIPT="1.7-20261223"   # 1.7: el aviso al alumno dice que el profesor tiene acceso; 1.6: profesor con sudo sin contraseña, su contraseña del dominio en el Live y bloqueo de pantalla; libera las aplicaciones al validar; 1.5: equipo → RDP-<usuario>; profesor: sin capturas ni desinstalar; 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar; 1.2: credenciales para 1e (capturas); 1.3: aviso de monitorización antes de abrir Remmina; 1.4: el bind LDAP, en 1d-BindAD.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -62,7 +62,6 @@ FICHERO_USUARIOS_EQUIPOS="${FICHERO_USUARIOS_EQUIPOS:-${RAIZSCRIPTS}/${DISTRO}/u
 URL_USUARIOS_EQUIPOS="${URL_USUARIOS_EQUIPOS:-${GITRAW}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py}"
 FICHERO_CRED_MODORDP="${FICHERO_CRED_MODORDP:-/run/iac-modordp/credenciales}"
 FICHERO_SESION_MODORDP="${FICHERO_SESION_MODORDP:-/run/iac-modordp/sesion}"
-CAPTURAS_INTERVALO="${CAPTURAS_INTERVALO:-30}"
 FICHERO_BLOQUEO_MODORDP="${FICHERO_BLOQUEO_MODORDP:-/run/iac-modordp-bloqueo}"
 BLOQUEO_PANTALLA_PROFESOR="${BLOQUEO_PANTALLA_PROFESOR:-300}"
 FICHERO_PASS_LIVE="/root/IAC-ModoRDP-password-ubuntu.txt"   # el mismo que en 1b
@@ -481,7 +480,7 @@ log "Remmina configurado con ${#FICHEROS[@]} conexión(es)."
 # si no hay zenity, notify-send; si tampoco, por el terminal.
 avisa_monitorizacion() {
     local titulo="Aviso: sesión monitorizada"
-    local texto="La sesión va a ser monitorizada por el profesorado del centro.\nSe van a guardar capturas de pantalla cada ${CAPTURAS_INTERVALO} segundos."
+    local texto="La sesión va a ser monitorizada por el profesorado del centro.\nCapturas periódicas con acceso permitido al profesor."
     if como_usuario sh -c 'command -v zenity >/dev/null 2>&1'; then
         como_usuario zenity --warning --title="$titulo" \
             --text="$texto" --no-wrap 2>/dev/null || true

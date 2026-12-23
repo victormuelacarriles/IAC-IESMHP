@@ -151,6 +151,10 @@ ls /var/log/IAC-IESMHP/Ubuntu/
 - **`git` ya viene en la ISO** (0a-CreaISO.sh v1.6: `apt-get install git` en el
   chroot del squashfs): 0b solo lo instala por red si faltara. El clonado del
   repo no depende de un `apt install` en caliente.
+- **Una sola IP al arrancar por red** (0a-CreaISO.sh v1.11, 2026-12-23): el initramfs y
+  NetworkManager se identificaban distinto ante el DHCP y cada equipo gastaba dos
+  direcciones. El servicio `iac-ip-unica` del Live da a NetworkManager el identificador del
+  initramfs antes de que arranque. No actúa si no se arranca por red.
 - **Paquetes al día en la ISO** (0a-CreaISO.sh v1.10, 2026-12-23): el Live trae como
   origen de paquetes `file:/cdrom`, que al crear la ISO no existe y hacía fallar
   **entero** el `apt-get update`: la ISO salía sin actualizar y sin git. Ahora se tapa
@@ -220,8 +224,8 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   1e lo lee y lo borra. Si luego se identifica otro usuario, 1e cambia a él.
   **Aviso de monitorización** (v1.3, 2026-12-14): antes de abrir Remmina muestra
   un diálogo (zenity; si no, `notify-send`; si tampoco, por el terminal) que
-  avisa de que «la sesión va a ser monitorizada por el profesorado del centro;
-  se van a guardar capturas de pantalla cada `CAPTURAS_INTERVALO` s». Sustituye
+  avisa de que «la sesión va a ser monitorizada por el profesorado del centro.
+  Capturas periódicas con acceso permitido al profesor» (texto de la v1.7). Sustituye
   al destello que antes mostraba cada captura (ver 1e).
   **Nombre del equipo** (v1.5): tras validar pasa a `RDP-<usuario>`
   (`hostnamectl` + `/etc/hosts`; lo que no sea letra, número o guion → `-`).
@@ -237,14 +241,17 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `/etc/polkit-1/rules.d/00-iac-00-profesor.rules` (se evalúa antes que la de
   bloqueo de 1b, que no se toca). Si después se identifica un alumno, 1d borra
   los dos, pone otra contraseña aleatoria y quita el bloqueo de pantalla.
-- **1e (v1.6, 2026-12-23) = registro de actividad del examen en el NAS** (la
+- **1e (v1.7, 2026-12-23) = registro de actividad del examen en el NAS** (la
   captura sin destello la hace la **extensión GNOME Shell**
   `iac-captura@iesmhp.local` y la del portal, de respaldo, `1e-CapturaPortal.py`;
   ambas en la misma carpeta o `/iac-iesmhp/`):
   equipos del centro como cliente ligero para una prueba supervisada
   (`PruebaRapidosX3/Actividad`); guarda en el NAS una imagen de la pantalla
   completa cada `CAPTURAS_INTERVALO` s (30) **desde que el alumno se identifica,
-  esté o no Remmina conectado** (v1.6; antes solo con una conexión abierta). Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
+  esté o no Remmina conectado** (v1.6; antes solo con una conexión abierta). Aparte
+  (v1.7) hace una captura **local** cada `CAPTURAS_LOCAL_INTERVALO` s (5) en
+  `DIR_CAPTURAS_LOCAL` (`/var/lib/iac-capturas`, en memoria), donde se conservan todas
+  hasta apagar; la subida al NAS va en otro proceso, así que un NAS caído no las frena. Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
   (lo primero del trabajo de fondo), con `setsid`. (1) asegura `cifs-utils`
   (ya en la ISO; si no, lo instala); (2) **captura SIN flash** (v1.3): el API interno
   `org.gnome.Shell.Screenshot` solo atiende a una **lista blanca de emisores**
@@ -297,6 +304,26 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     NAS —robusto, configuración única en el NAS—; (B) montar con una cuenta de
     servicio (proctor) en vez de la del alumno —requiere guardar su contraseña—;
     (C) `setcifsacl` desde el Live —frágil—. Decisión aplazada por el propietario.
+- **1f / 1g (v1.0, 2026-12-23) = supervisión desde el equipo del profesor**, sin NAS.
+  Pensada para exámenes en un aula con VLAN propia. Los lanza 1e según quién se
+  identifique (y los cambia si después entra otro):
+  - **Profesor, `1f-ModoRDPprofesor.sh`**: crea un par de claves SSH de sesión y publica la
+    pública en `http://<IP>:922/` (`1f-PublicaClave.py`; solo lectura, sin contraseña). El
+    puerto es < 1024 para que un alumno en modo RDP no pueda abrirlo. Cada 10 s
+    `1f-RecogeCapturas.py` entra a la vez en todos los alumnos y trae lo nuevo a
+    `Escritorio/Capturas/`, con el esquema de la cabina; tiempo límite por equipo, así que
+    uno apagado no frena al resto. Mantiene `~/.ssh/iac-alumnos.conf`: `ssh SMRV30` entra
+    como root. Con menos de 500 MB libres borra las más antiguas de **su** equipo.
+  - **Alumno, `1g-ModoRDPalumno.sh`**: busca la clave en su /24 cada ~10 s
+    (`1g-BuscaClave.py`) y la autoriza para root solo desde esa IP (`from=`). El profesor
+    sabe qué alumnos hay por quién consulta la clave. Lo ve en su terminal.
+  - **Dos claves en la red** (suplantación, o dos profesores a la vez): los alumnos no
+    aceptan ninguna y el profesor recibe un aviso con la IP. Con un profesor ya aceptado
+    pueden tardar 1 min en verlo.
+  - ⚠ Solo funciona dentro de la misma red /24. Riesgo asumido por el propietario: quien
+    publique una clave antes que el profesor es aceptado hasta que este arranque.
+  - Si en el equipo del profesor se identifica un alumno, se borra la clave y las capturas
+    pasan a `/root/Capturas-<fecha>`.
 - Los lanza `0b-Github.sh` (1ª pregunta: 1b y 1d de la ISO; tras clonar, 1e y
   1c del repo) o `1-SetupLiveCD.sh` (2ª pregunta, v23.7: 1b, 1d en segundo
   plano, 1e y 1c con la salida a `/dev/null` —ya tienen su log—, y espera a 1d).

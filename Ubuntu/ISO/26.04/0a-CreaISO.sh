@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.10-20261223"      #Versión del script (1.10: la actualización de paquetes ignora el origen file:/cdrom, que la hacía fallar siempre; 1.9: embebe 1e-ConvierteWebp.py y la extensión GNOME iac-bloqueo; 1.8: embebe la extensión GNOME iac-captura (captura sin destello); 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
+VERSIONSCRIPT="1.11-20261223"      #Versión del script (1.11: arrancando por red, el Live se queda con una sola IP; embebe 1f y 1g (supervisión del profesor); 1.10: la actualización de paquetes ignora el origen file:/cdrom, que la hacía fallar siempre; 1.9: embebe 1e-ConvierteWebp.py y la extensión GNOME iac-bloqueo; 1.8: embebe la extensión GNOME iac-captura (captura sin destello); 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -39,6 +39,8 @@ RDP_BIND_PY="${SCRIPT_DIR}/1d-BindAD.py"            # bind LDAP de 1d (código a
 RDP_CAPTURAS_PY="${SCRIPT_DIR}/1e-CapturaPortal.py" # captura por el portal de 1e (código aparte)
 RDP_EXT_BLOQUEO="${SCRIPT_DIR}/iac-bloqueo@iesmhp.local" # extensión GNOME Shell: sin aplicaciones hasta identificarse (1b)
 RDP_WEBP_PY="${SCRIPT_DIR}/1e-ConvierteWebp.py"     # PNG → WebP de 1e (código aparte)
+RDP_SUPERVISION=(1f-ModoRDPprofesor.sh 1f-PublicaClave.py 1f-RecogeCapturas.py
+                 1g-ModoRDPalumno.sh 1g-BuscaClave.py)   # supervisión del profesor (los lanza 1e)
 RDP_EXT_CAPTURA="${SCRIPT_DIR}/iac-captura@iesmhp.local" # extensión GNOME Shell: captura sin destello (1e)
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
@@ -379,6 +381,9 @@ customize_squashfs() {
     install -m 644 "${RDP_BIND_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1d-BindAD.py"
     install -m 644 "${RDP_CAPTURAS_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-CapturaPortal.py"
     install -m 644 "${RDP_WEBP_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-ConvierteWebp.py"
+    for f in "${RDP_SUPERVISION[@]}"; do
+        install -m 755 "${SCRIPT_DIR}/${f}" "${SQUASHFS_DIR}/iac-iesmhp/${f}"
+    done
     # Extensión de captura sin destello: en el sistema del Live (para que esté ya
     # en disco y 1e solo tenga que habilitarla) y en /iac-iesmhp/ (respaldo).
     if [[ -d "${RDP_EXT_CAPTURA}" ]]; then
@@ -411,6 +416,44 @@ customize_squashfs() {
     else
         warn "  Sin ${MACS_CSV}: 0b decidirá el modo por defecto solo con la descarga de GitHub."
     fi
+
+    # ── Arranque por red: una sola IP ──────────────────────────────────────
+    # El initramfs pide IP para montar el NFS y después NetworkManager pide otra.
+    # Se identifican distinto ante el DHCP (el initramfs con un DUID, «duid ll»;
+    # NetworkManager con la MAC), así que el equipo acababa con DOS direcciones.
+    # Antes de que arranque NetworkManager se le da el identificador del
+    # initramfs: el DHCP le devuelve la misma IP y el NFS no se entera.
+    install -d -m 755 "${SQUASHFS_DIR}/usr/local/sbin"   # la capa live no lo trae
+    cat > "${SQUASHFS_DIR}/usr/local/sbin/iac-ip-unica.sh" << 'IPEOF'
+#!/bin/sh
+# Lo crea 0a-CreaISO.sh. /run/net-<interfaz>.conf lo deja el initramfs.
+mkdir -p /run/NetworkManager/conf.d
+for f in /run/net-*.conf; do
+    [ -f "$f" ] || continue
+    dev="${f#/run/net-}"; dev="${dev%.conf}"
+    mac="$(cat "/sys/class/net/$dev/address" 2>/dev/null)" || continue
+    # ff + IAID (4 últimos bytes de la MAC) + DUID-LL (0003 0001 MAC)
+    printf '[connection-iac-%s]\nmatch-device=mac:%s\nipv4.dhcp-client-id=ff:%s:00:03:00:01:%s\n' \
+        "$dev" "$mac" "${mac#*:*:}" "$mac"
+done > /run/NetworkManager/conf.d/90-iac-ip-unica.conf
+IPEOF
+    chmod 755 "${SQUASHFS_DIR}/usr/local/sbin/iac-ip-unica.sh"
+    cat > "${SQUASHFS_DIR}/etc/systemd/system/iac-ip-unica.service" << 'IPEOF'
+[Unit]
+Description=IAC-IESMHP: una sola IP al arrancar por red
+ConditionPathExistsGlob=/run/net-*.conf
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/iac-ip-unica.sh
+
+[Install]
+WantedBy=NetworkManager.service
+IPEOF
+    install -d -m 755 "${SQUASHFS_DIR}/etc/systemd/system/NetworkManager.service.wants"
+    ln -sf ../iac-ip-unica.service "${SQUASHFS_DIR}/etc/systemd/system/NetworkManager.service.wants/iac-ip-unica.service"
+    log "Arranque por red: servicio iac-ip-unica instalado (una sola IP)."
 
     # ── Desactivar el instalador predeterminado de Ubuntu ──────────────────
     # Ubuntu 22.04 y anteriores: ubiquity / installer lanzados desde /etc/xdg/autostart/

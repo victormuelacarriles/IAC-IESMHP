@@ -28,14 +28,22 @@
 #       NAS_IP_RESPALDO (10.0.1.100).
 #    5. Monta //NAS/PruebaRapidosX3/Actividad/Capturas con ese usuario del
 #       dominio (solo root).
-#    6. Cada CAPTURAS_INTERVALO s captura la pantalla completa (con Remmina
-#       conectado o no), la pasa a WebP (1e-ConvierteWebp.py) y la
-#       sube como (IP2 = dos últimos octetos de la IP de ESTE equipo, el
-#       terminal desde el que se conecta el alumno; no la del equipo remoto):
-#         <usuario>/ModoRdp-<IP2>/<aaaammdd>/ModoRdp-<usuario>-<IP2>-<aaaammdd>-<hhmmss>.webp
+#    6. Cada CAPTURAS_LOCAL_INTERVALO s captura la pantalla completa (con Remmina
+#       conectado o no), la pasa a WebP (1e-ConvierteWebp.py) y la guarda en
+#       DIR_CAPTURAS_LOCAL, donde se conservan todas hasta apagar. De ahí las
+#       recoge el equipo del profesor (1f-RecogeCapturas.py).
+#    7. Aparte, cada CAPTURAS_INTERVALO s sube la última al NAS. Va en otro
+#       proceso: un NAS lento o caído no frena las capturas locales.
+#
+#  En los dos sitios, el mismo esquema (IP2 = dos últimos octetos de la IP de ESTE
+#  equipo, el terminal del alumno; no la del equipo remoto):
+#    <usuario>/ModoRdp-<IP2>/<aaaammdd>/ModoRdp-<usuario>-<IP2>-<aaaammdd>-<hhmmss>.webp
 #
 #  Profesores (tipo «P» en EnciendeAlumno.py): 1d lo anota en
 #  FICHERO_SESION_MODORDP y no deja credenciales; no se captura nada.
+#
+#  Según quién se identifique lanza el papel de este equipo en la supervisión:
+#  1f-ModoRDPprofesor.sh (profesor) o 1g-ModoRDPalumno.sh (alumno).
 #
 #  Headless: nunca pregunta nada. Si el NAS o el montaje fallan, reintenta cada
 #  minuto; si se pierde el montaje, lo rehace. Corre hasta que se apaga el
@@ -45,7 +53,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.6-20261223"   # 1.6: captura siempre, esté o no Remmina conectado; 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.7-20261223"   # 1.7: captura local cada 5 s aparte de la subida al NAS; lanza 1f (profesor) o 1g (alumno); 1.6: captura siempre, esté o no Remmina conectado; 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -58,6 +66,8 @@ NAS_OCTETO="${NAS_OCTETO:-253}"
 NAS_IP_RESPALDO="${NAS_IP_RESPALDO:-10.0.1.100}"
 NAS_RUTA_CAPTURAS="${NAS_RUTA_CAPTURAS:-PruebaRapidosX3/Actividad/Capturas}"
 CAPTURAS_INTERVALO="${CAPTURAS_INTERVALO:-30}"
+CAPTURAS_LOCAL_INTERVALO="${CAPTURAS_LOCAL_INTERVALO:-5}"
+DIR_CAPTURAS_LOCAL="${DIR_CAPTURAS_LOCAL:-/var/lib/iac-capturas}"
 FICHERO_CRED_MODORDP="${FICHERO_CRED_MODORDP:-/run/iac-modordp/credenciales}"
 FICHERO_SESION_MODORDP="${FICHERO_SESION_MODORDP:-/run/iac-modordp/sesion}"
 PREFIJO_CAPTURAS="${PREFIJO_CAPTURAS:-ModoRdp}"
@@ -240,19 +250,9 @@ lee_credenciales() {
     log "Credenciales recibidas de 1d: usuario ${CRED_USUARIO}."
     return 0
 }
-# ¿El usuario identificado en 1d es profesor? (entonces no se captura nada)
-es_profesor() { grep -qx 'tipo=P' "$FICHERO_SESION_MODORDP" 2>/dev/null; }
-AVISO_PROFESOR=0
-avisa_profesor() {
-    [[ $AVISO_PROFESOR -eq 1 ]] && return 0
-    AVISO_PROFESOR=1
-    log "El usuario identificado es PROFESOR: no se toman capturas."
-}
-log "Esperando a que 1d valide a un usuario..."
-until lee_credenciales; do
-    es_profesor && avisa_profesor
-    sleep 2
-done
+# ¿Quién se ha identificado en 1d? Vacío si todavía nadie.
+usuario_sesion() { sed -n 's/^usuario=//p' "$FICHERO_SESION_MODORDP" 2>/dev/null | head -n1; }
+es_profesor()    { grep -qx 'tipo=P' "$FICHERO_SESION_MODORDP" 2>/dev/null; }
 
 # ═════════════════════════════════════════════════════════════════════════════
 # 4. NAS: .253 de la red del equipo, o el de respaldo
@@ -300,7 +300,7 @@ monta_nas() {
 }
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 6. Bucle: captura desde que hay un alumno identificado
+# 6. Captura local
 # ═════════════════════════════════════════════════════════════════════════════
 # Conversión a WebP: código aparte (misma carpeta, o la copia de la ISO).
 PY_WEBP_FILE="$_DIR/1e-ConvierteWebp.py"
@@ -314,15 +314,19 @@ ip_corta() {
     if [[ -n "$ip" ]]; then echo "${ip#*.*.}"; else echo "sinIP"; fi
 }
 
-# Captura, convierte a WebP y copia al NAS. La captura se prepara en local
-# (/run, solo root) y al NAS llega ya terminada. Si la conversión fallase se
-# sube el PNG original: mejor una captura grande que ninguna.
-AVISO_WEBP=0
-guarda_captura() {
+# Captura, convierte a WebP y la deja en DIR_CAPTURAS_LOCAL (con mv: nadie la ve a
+# medias). Si la conversión fallase se guarda el PNG: mejor grande que ninguna.
+AVISO_WEBP=0; AVISO_CAPTURA=0; AVISO_SITIO=0
+ULTIMA_CAPTURA="${DIR_RUN}/ultima-captura"   # ruta relativa de la última
+captura_local() {   # $1 = usuario
     local local_png="${DIR_RUN}/captura.png" local_webp="${DIR_RUN}/captura.webp"
-    local origen ext ip2 fecha dir destino
+    local origen ext ip2 fecha dir nombre
     rm -f "$local_png" "$local_webp"
-    captura_en "$local_png" || { warn_t "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."; return 1; }
+    if ! captura_en "$local_png"; then
+        [[ $AVISO_CAPTURA -eq 1 ]] || { AVISO_CAPTURA=1; warn_t "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."; }
+        return 1
+    fi
+    AVISO_CAPTURA=0
     fecha="$(date '+%Y%m%d-%H%M%S')"
     if nice python3 -I "$PY_WEBP_FILE" "$local_png" "$local_webp" >/dev/null 2>>"$LOG1E" && [[ -s "$local_webp" ]]; then
         origen="$local_webp"; ext=webp
@@ -331,40 +335,98 @@ guarda_captura() {
         origen="$local_png"; ext=png
     fi
     ip2="$(ip_corta)"
-    dir="${DIR_USUARIO}/${PREFIJO_CAPTURAS}-${ip2}/${fecha%-*}"
-    destino="${dir}/${PREFIJO_CAPTURAS}-${CRED_USUARIO}-${ip2}-${fecha}.${ext}"
-    if mkdir -p "$dir" 2>>"$LOG1E" && cp "$origen" "$destino" 2>>"$LOG1E"; then
-        log_t "Captura guardada: ${destino#"${DIR_USUARIO}/"} ($(( $(stat -c %s "$origen") / 1024 )) KB)"
-    else
-        warn_t "No se pudo guardar la captura en el NAS (${destino})."
-    fi
+    dir="$1/${PREFIJO_CAPTURAS}-${ip2}/${fecha%-*}"
+    nombre="${PREFIJO_CAPTURAS}-$1-${ip2}-${fecha}.${ext}"
+    mkdir -p "${DIR_CAPTURAS_LOCAL}/${dir}" \
+        && cp "$origen" "${DIR_CAPTURAS_LOCAL}/${dir}/.${nombre}" \
+        && mv -f "${DIR_CAPTURAS_LOCAL}/${dir}/.${nombre}" "${DIR_CAPTURAS_LOCAL}/${dir}/${nombre}" \
+        && echo "${dir}/${nombre}" > "${ULTIMA_CAPTURA}.tmp" && mv -f "${ULTIMA_CAPTURA}.tmp" "$ULTIMA_CAPTURA"
     rm -f "$local_png" "$local_webp"
 }
+# Se conservan todas, pero el Live está en memoria: si queda muy poca (menos de
+# 300 MB) se borran las más antiguas antes que dejar el equipo colgado.
+haz_sitio() {
+    (( $(df --output=avail -k "$DIR_CAPTURAS_LOCAL" | tail -n1) < 307200 )) || return 0
+    [[ $AVISO_SITIO -eq 1 ]] || { AVISO_SITIO=1; warn "Queda poca memoria: se borran las capturas locales más antiguas."; }
+    find "$DIR_CAPTURAS_LOCAL" -type f -printf '%T@ %p\n' | sort -n | head -n 50 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
+}
 
-DIR_USUARIO=""
-NAS=""
-log "Entrando en el bucle de capturas (cada ${CAPTURAS_INTERVALO} s, con Remmina conectado o no)."
-while true; do
-    # Si después se identifica un profesor, dejar de capturar y soltar el NAS.
-    if es_profesor; then
-        avisa_profesor
-        if montado; then umount -l "$PUNTO" 2>/dev/null || true; NAS=""; fi
-        sleep 5; continue
-    fi
-    AVISO_PROFESOR=0
-    # Si 1d validó a otro usuario, cambiar de credenciales y remontar.
-    if lee_credenciales; then
-        montado && umount -l "$PUNTO" 2>/dev/null || true
-        NAS=""
-    fi
-    if [[ -z "$NAS" ]] || ! montado; then
-        if NAS="$(busca_nas)"; then
-            monta_nas "$NAS" || { NAS=""; sleep 60; continue; }
-        else
-            warn_t "No se encuentra el NAS (.${NAS_OCTETO} ni ${NAS_IP_RESPALDO}). Reintento en 60 s."
-            sleep 60; continue
+# ═════════════════════════════════════════════════════════════════════════════
+# 7. Subida al NAS (proceso aparte)
+# ═════════════════════════════════════════════════════════════════════════════
+bucle_nas() {
+    local nas="" ultima subida="" destino
+    while true; do
+        # Si 1d validó a otro usuario, cambiar de credenciales y remontar.
+        if lee_credenciales; then
+            montado && umount -l "$PUNTO" 2>/dev/null
+            nas=""
         fi
+        if [[ -z "$CRED_USUARIO" ]]; then sleep 2; continue; fi
+        if [[ -z "$nas" ]] || ! montado; then
+            if ! nas="$(busca_nas)"; then
+                warn_t "No se encuentra el NAS (.${NAS_OCTETO} ni ${NAS_IP_RESPALDO}). Reintento en 60 s."
+                sleep 60; continue
+            fi
+            monta_nas "$nas" || { nas=""; sleep 60; continue; }
+        fi
+        ultima="$(cat "$ULTIMA_CAPTURA" 2>/dev/null)"
+        # Solo si es nueva y del usuario con el que está montado el NAS.
+        if [[ -z "$ultima" || "$ultima" == "$subida" || "$ultima" != "${CRED_USUARIO}/"* ]]; then
+            sleep 2; continue
+        fi
+        destino="${DIR_USUARIO}/${ultima#*/}"
+        if mkdir -p "$(dirname "$destino")" 2>>"$LOG1E" && cp "${DIR_CAPTURAS_LOCAL}/${ultima}" "$destino" 2>>"$LOG1E"; then
+            log_t "Captura guardada: ${ultima#*/} ($(( $(stat -c %s "$destino") / 1024 )) KB)"
+        else
+            warn_t "No se pudo guardar la captura en el NAS (${destino})."
+        fi
+        subida="$ultima"
+        sleep "$CAPTURAS_INTERVALO"
+    done
+}
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 8. Bucle principal: el papel de este equipo según quién se identifique
+# ═════════════════════════════════════════════════════════════════════════════
+# 9>&-: los hijos no heredan el bloqueo de instancia única.
+export TERMINAL_RDP
+PAPEL=""; PID_PAPEL=""; PID_NAS=""
+cambia_papel() {   # $1 = P | A
+    [[ "$1" != "$PAPEL" ]] || return 0
+    [[ -z "$PID_PAPEL" ]] || { kill "$PID_PAPEL" 2>/dev/null; wait "$PID_PAPEL" 2>/dev/null; }
+    # KILL: con TERM habría que esperar a que acabe su sleep.
+    [[ -z "$PID_NAS" ]]   || { kill -KILL "$PID_NAS" 2>/dev/null; wait "$PID_NAS" 2>/dev/null; umount -l "$PUNTO" 2>/dev/null; }
+    PAPEL="$1"; PID_PAPEL=""; PID_NAS=""
+    local script="$_DIR/1g-ModoRDPalumno.sh"
+    if [[ "$PAPEL" == P ]]; then
+        log "El usuario identificado es PROFESOR: no se toman capturas."
+        script="$_DIR/1f-ModoRDPprofesor.sh"
+    else
+        bucle_nas 9>&- &
+        PID_NAS=$!
     fi
-    guarda_captura || true
-    sleep "$CAPTURAS_INTERVALO"
+    if [[ -f "$script" ]]; then
+        setsid bash "$script" 9>&- &
+        PID_PAPEL=$!
+    else
+        warn_t "No se encuentra $(basename "$script"): sin supervisión del profesor."
+    fi
+}
+
+install -d -m 700 "$DIR_CAPTURAS_LOCAL"
+log "Esperando a que 1d valide a un usuario..."
+while true; do
+    USUARIO_SESION="$(usuario_sesion)"
+    if [[ -z "$USUARIO_SESION" ]]; then sleep 2; continue; fi
+    if es_profesor; then
+        cambia_papel P
+        sleep 2; continue
+    fi
+    cambia_papel A
+    INICIO=$SECONDS
+    captura_local "$USUARIO_SESION" || true
+    haz_sitio
+    ESPERA=$(( CAPTURAS_LOCAL_INTERVALO - (SECONDS - INICIO) ))
+    (( ESPERA < 1 )) || sleep "$ESPERA" 9>&-
 done
