@@ -8,10 +8,11 @@
   1f-RecogeCapturas.py. Todo son rutas relativas: una copia de la carpeta entera
   (la del NAS, por ejemplo) funciona igual en cualquier otro equipo.
 
-  datos.js:  datos({generado, alumnos: [{u, n, v, g: [{d, i, x, t}]}]})
-    u usuario · n nombre · v hora de la última recogida · g grupos de capturas:
-    d día aaaammdd · i IP corta · x extensión · t segundos del día: el primero y,
-    después, lo que pasa entre una y la siguiente.
+  datos.js:  datos({generado, alumnos: [{u, i, n, v, g: [{d, x, t}]}]})
+    Uno por usuario y equipo: el mismo usuario puede estar en varios a la vez.
+    u usuario · i IP corta del equipo · n nombre · v hora de la última recogida ·
+    g grupos de capturas: d día aaaammdd · x extensión · t segundos del día: el
+    primero y, después, lo que pasa entre una y la siguiente.
 ============================================================================= -->
 <html lang="es">
 <head>
@@ -36,7 +37,21 @@
   #resumen { color:var(--tenue); flex:1; }
   header label { display:flex; align-items:center; gap:8px; color:var(--tenue); }
 
-  main { flex:1; min-height:0; overflow:auto; padding:16px; }
+  #cuerpo { flex:1; min-height:0; display:flex; }
+  #selector { width:250px; flex:none; display:flex; flex-direction:column; border-right:1px solid var(--borde); background:var(--panel); }
+  #selector .todos { display:flex; gap:8px; padding:10px 12px; border-bottom:1px solid var(--borde); }
+  #selector .todos button { flex:1; padding:3px 8px; }
+  #lista { overflow:auto; padding:6px 0; margin:0; list-style:none; }
+  #lista label { display:grid; grid-template-columns:auto 1fr; gap:0 9px; align-items:center; padding:5px 12px; cursor:pointer; }
+  #lista label:hover { background:var(--fondo); }
+  #lista input { margin:0; width:16px; height:16px; accent-color:var(--acento); }
+  #lista span { grid-column:2; color:var(--tenue); font-size:13px; }
+  #lista .parado b { color:var(--aviso); }
+  b small { color:var(--tenue); font-weight:400; font-size:12px; }
+  b { overflow-wrap:anywhere; }
+  #elegir[aria-expanded=true] { border-color:var(--acento); }
+
+  main { flex:1; min-width:0; overflow:auto; padding:16px; }
   #mosaico { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(min(var(--ancho),100%), 1fr)); }
   .alumno { padding:0; text-align:left; background:var(--panel); border:2px solid var(--borde);
             border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }
@@ -68,18 +83,25 @@
   .extremos { display:flex; justify-content:space-between; color:var(--tenue); font-size:12px; font-variant-numeric:tabular-nums; }
   .mandos { display:flex; gap:8px; }
   #directo.activo { border-color:var(--vivo); color:var(--vivo); }
-  @media (max-width:760px) { footer { grid-template-columns:1fr auto; } .linea { grid-column:1/-1; grid-row:2; } }
+  @media (max-width:760px) { #cuerpo { flex-direction:column; } #selector { width:auto; max-height:40%; border-right:0; border-bottom:1px solid var(--borde); }
+    footer { grid-template-columns:1fr auto; } .linea { grid-column:1/-1; grid-row:2; } }
 </style>
 </head>
 <body>
 <header>
+  <button id="elegir" aria-expanded="true" aria-controls="selector" title="Mostrar u ocultar la lista de alumnos">☰ Alumnos</button>
   <h1>Capturas del aula</h1>
   <div id="resumen" role="status"></div>
   <label id="zoom">Tamaño <input type="range" id="tamano" min="160" max="640" step="20" value="260"></label>
 </header>
 
+<div id="cuerpo">
+<aside id="selector" aria-label="Alumnos que se muestran">
+  <div class="todos"><button id="todos">Todos</button><button id="ninguno">Ninguno</button></div>
+  <ul id="lista"></ul>
+</aside>
 <main>
-  <p id="vacio">Todavía no hay capturas. Aparecerán aquí en cuanto se conecte un alumno.</p>
+  <p id="vacio"></p>
   <div id="mosaico"></div>
   <section id="detalle" hidden>
     <div class="barra">
@@ -92,6 +114,7 @@
     <div id="grande"><span></span><img alt="" hidden></div>
   </section>
 </main>
+</div>
 
 <footer>
   <div id="reloj">--:--:--</div>
@@ -106,7 +129,7 @@
       <option value="1">×1</option><option value="5">×5</option><option value="10" selected>×10</option>
       <option value="30">×30</option><option value="60">×60</option>
     </select>
-    <button id="directo" title="Tecla Fin">En directo</button>
+    <button id="directo" title="Tecla Fin">Última captura</button>
   </div>
 </footer>
 
@@ -115,7 +138,8 @@
 const CADA = 10;          // segundos entre lecturas de datos.js
 const PARADO = 40;        // sin capturas durante estos segundos: se marca al alumno
 const $ = id => document.getElementById(id);
-const alumnos = new Map();   // usuario → {nombre, visto, h: [horas], f: [rutas], tarjeta...}
+const alumnos = new Map();   // «usuario|IP corta» → {nombre, visto, h: [horas], f: [rutas], tarjeta, fila...}
+const ocultos = new Set();   // claves sin marcar en el selector; quien llega nuevo se ve
 let inicio = 0, fin = 0;     // primera y última captura del aula (segundos)
 let ahora = 0;               // momento que se muestra
 let siguiendo = true;        // pegado al final: lo último que haya
@@ -141,8 +165,9 @@ window.datos = function (d) {
   grabacion = Date.now() / 1000 - generado > 60;
   const vistos = new Set();
   for (const x of d.alumnos) {
-    vistos.add(x.u);
-    const a = alumnos.get(x.u) ?? nuevo(x.u);
+    const clave = `${x.u}|${x.i}`;
+    vistos.add(clave);
+    const a = alumnos.get(clave) ?? nuevo(clave, x.u, x.i);
     a.nombre = x.n; a.visto = x.v; a.h = []; a.f = [];
     const todas = [];
     for (const g of x.g) {
@@ -152,40 +177,56 @@ window.datos = function (d) {
         s += paso;
         const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
         dia.setHours(h, m, s % 60, 0);
-        const carpeta = `${x.u}/ModoRdp-${g.i}/${g.d}/`;
-        const nombre = `ModoRdp-${x.u}-${g.i}-${g.d}-${dos(h)}${dos(m)}${dos(s % 60)}`;
+        const carpeta = `${x.u}/ModoRdp-${x.i}/${g.d}/`;
+        const nombre = `ModoRdp-${x.u}-${x.i}-${g.d}-${dos(h)}${dos(m)}${dos(s % 60)}`;
         todas.push([dia.getTime() / 1000, [carpeta, nombre, g.x]]);
       }
     }
     todas.sort((p, q) => p[0] - q[0]);
     for (const [h, f] of todas) { a.h.push(h); a.f.push(f); }
   }
-  for (const [u, a] of alumnos) if (!vistos.has(u)) { a.tarjeta.remove(); alumnos.delete(u); }
+  for (const [c, a] of alumnos) if (!vistos.has(c)) { a.tarjeta.remove(); a.fila.remove(); alumnos.delete(c); }
+  // Todos los equipos de un usuario se llaman igual: si tiene varios, se añade la IP.
+  const veces = {};
+  for (const a of alumnos.values()) veces[a.usuario] = (veces[a.usuario] ?? 0) + 1;
+  for (const a of alumnos.values()) {
+    a.equipo = nombreEquipo(a.usuario) + (veces[a.usuario] > 1 ? ` · ${a.ip}` : "");
+    for (const b of a.rotulos) b.replaceChildren(...conEquipo(a));
+  }
   const conDatos = [...alumnos.values()].filter(a => a.h.length);
   if (conDatos.length) {
     inicio = Math.min(...conDatos.map(a => a.h[0]));
     fin = Math.max(...conDatos.map(a => a.h[a.h.length - 1]));
   }
-  $("vacio").hidden = conDatos.length > 0;
   if (siguiendo || ahora < inicio) ahora = siguiendo ? fin : inicio;
   $("tiempo").min = inicio; $("tiempo").max = fin;
-  if (abierto && !alumnos.has(abierto.usuario)) cierra();
+  if (abierto && !alumnos.has(abierto.clave)) cierra();
   huella(); pinta();
 };
 
-function nuevo(usuario) {
+// Como lo pone 1d-ModoRDPusuario.sh.
+const nombreEquipo = u => ("RDP-" + u.replace(/[^A-Za-z0-9-]/g, "-")).slice(0, 63);
+const pequeno = texto => Object.assign(document.createElement("small"), {textContent: texto});
+const conEquipo = a => [a.usuario + " ", pequeno(`(${a.equipo})`)];
+const visibles = () => [...alumnos.values()].filter(a => !ocultos.has(a.clave));
+
+function nuevo(clave, usuario, ip) {
   const t = document.createElement("button");
   t.className = "alumno";
   t.innerHTML = '<div class="pantalla"><span></span><img alt="" hidden></div>' +
                 '<div class="pie"><b></b><time></time><span></span></div>';
-  const a = {usuario, tarjeta: t, img: t.querySelector("img"), hueco: t.querySelector(".pantalla span"),
+  const fila = document.createElement("li");
+  fila.innerHTML = '<label><input type="checkbox"><b></b><span></span></label>';
+  const a = {clave, usuario, ip, equipo: "", tarjeta: t, fila, marca: fila.querySelector("input"),
+             rotulos: [t.querySelector("b"), fila.querySelector("b")], img: t.querySelector("img"), hueco: t.querySelector(".pantalla span"),
              reloj: t.querySelector("time"), rotulo: t.querySelector(".pie span"), h: [], f: [], ruta: ""};
-  t.querySelector("b").textContent = usuario;
   t.addEventListener("click", () => abre(a));
-  alumnos.set(usuario, a);
+  a.marca.addEventListener("change", () => { ocultos[a.marca.checked ? "delete" : "add"](clave); huella(); pinta(); });
+  alumnos.set(clave, a);
   const orden = [...alumnos.keys()].sort((p, q) => p.localeCompare(q, "es", {numeric: true}));
-  const detras = alumnos.get(orden[orden.indexOf(usuario) + 1]);
+  const detras = alumnos.get(orden[orden.indexOf(clave) + 1]);
   $("mosaico").insertBefore(t, detras ? detras.tarjeta : null);
+  $("lista").insertBefore(fila, detras ? detras.fila : null);
   return a;
 }
 
@@ -207,51 +248,60 @@ function quita(img) { img.hidden = true; img.removeAttribute("src"); img.dataset
 const entera = ([c, n, x]) => `${c}${n}.${x}`;
 const mini = ([c, n]) => `${c}mini/${n}.webp`;
 
-// En directo se compara con la hora de recogida (reloj del profesor); hacia atrás,
+// En la última captura se compara con la hora de recogida (reloj del profesor); hacia atrás,
 // con la hora de la propia captura.
 const estaParado = (a, i) => siguiendo
   ? !grabacion && generado - a.visto > PARADO
   : ahora - a.h[i] > PARADO;
 
 function pinta() {
+  const elegidos = visibles();
   let activos = 0;
   for (const a of alumnos.values()) {
     const i = indice(a, ahora);
     const parado = i >= 0 && estaParado(a, i);
-    if (i >= 0 && !parado) activos++;
+    const visible = !ocultos.has(a.clave);
+    if (visible && i >= 0 && !parado) activos++;
+    a.marca.checked = visible;
+    a.tarjeta.hidden = !visible;
+    a.fila.classList.toggle("parado", parado);
+    a.fila.querySelector("span").textContent = a.nombre;
     a.tarjeta.classList.toggle("parado", parado);
     a.rotulo.textContent = a.nombre || "\u00a0";
     a.reloj.textContent = i < 0 ? "" : hora(a.h[i]);
     a.reloj.title = parado ? "Sin capturas desde esta hora" : "";
     if (i < 0) { quita(a.img); a.hueco.textContent = "Aún no conectado"; }
-    else { a.hueco.textContent = ""; if (!abierto) muestra(a.img, [mini(a.f[i]), entera(a.f[i])]); }
+    else { a.hueco.textContent = ""; if (!abierto && visible) muestra(a.img, [mini(a.f[i]), entera(a.f[i])]); }
   }
   $("resumen").textContent = !alumnos.size ? "" :
-    `${activos} de ${alumnos.size} ${alumnos.size === 1 ? "alumno" : "alumnos"} con imagen` +
+    `${activos} de ${elegidos.length} con imagen` +
+    (elegidos.length < alumnos.size ? ` · ${alumnos.size - elegidos.length} sin mostrar` : "") +
     (grabacion ? " · copia guardada" : "");
+  $("vacio").hidden = elegidos.length > 0 || abierto;
+  $("vacio").textContent = alumnos.size ? "No hay ningún alumno marcado en la lista."
+    : "Todavía no hay capturas. Aparecerán aquí en cuanto se conecte un alumno.";
   if (abierto) {
     const i = indice(abierto, ahora), img = $("grande").querySelector("img");
-    $("quien").replaceChildren(abierto.usuario + " ", Object.assign(document.createElement("small"),
-      {textContent: [abierto.nombre, i < 0 ? "" : hora(abierto.h[i]) + (estaParado(abierto, i) ? " (sin capturas desde entonces)" : "")].filter(Boolean).join(" · ")}));
+    $("quien").replaceChildren(...conEquipo(abierto), pequeno(
+      ["", abierto.nombre, i < 0 ? "" : hora(abierto.h[i]) + (estaParado(abierto, i) ? " (sin capturas desde entonces)" : "")].filter((x, n) => !n || x).join(" · ")));
     $("grande").querySelector("span").textContent = i < 0 ? "Aún no conectado" : "";
     if (i < 0) quita(img); else muestra(img, [entera(abierto.f[i])]);
     $("previa").disabled = i <= 0;
     $("proxima").disabled = i >= abierto.h.length - 1;
   }
   $("reloj").replaceChildren(fin ? hora(ahora) : "--:--:--",
-    Object.assign(document.createElement("small"), {textContent: fin ? fecha(ahora) : ""}));
+    pequeno(fin ? fecha(ahora) : ""));
   $("tiempo").value = ahora;
   $("tiempo").setAttribute("aria-valuetext", fin ? hora(ahora) : "");
   $("desde").textContent = fin ? hora(inicio) : ""; $("hasta").textContent = fin ? hora(fin) : "";
   $("directo").classList.toggle("activo", siguiendo);
-  $("directo").textContent = grabacion ? "Ir al final" : siguiendo ? "● En directo" : "En directo";
   $("marcha").textContent = enMarcha ? "❚❚ Pausa" : "▶ Reproducir";
 }
 
-// Franja sobre la barra: cuándo hay capturas (del alumno abierto, o cuántos del aula).
+// Franja sobre la barra: cuándo hay capturas (del alumno abierto, o cuántos de los marcados).
 function huella() {
   const c = $("huella"), ancho = c.width = c.clientWidth || 1, g = c.getContext("2d");
-  const lista = abierto ? [abierto] : [...alumnos.values()];
+  const lista = abierto ? [abierto] : visibles();
   const total = Math.max(1, fin - inicio);
   g.fillStyle = getComputedStyle(document.body).getPropertyValue("--acento");
   g.globalAlpha = Math.max(0.12, 0.9 / Math.max(1, lista.length));
@@ -278,14 +328,28 @@ function salta(sentido) {
   const i = indice(abierto, ahora) + sentido;
   if (i >= 0 && i < abierto.h.length) ve(abierto.h[i]);
 }
-function abre(a) { abierto = a; $("mosaico").hidden = true; $("zoom").hidden = true; $("detalle").hidden = false; huella(); pinta(); $("volver").focus(); }
+// El selector solo sirve en el mosaico. Se recuerda si estaba abierto o cerrado.
+let conSelector = true;
+try { conSelector = localStorage.getItem("selector") !== "no"; } catch { /* sin almacenamiento */ }
+function selector() {
+  $("selector").hidden = !conSelector || !!abierto;
+  $("elegir").hidden = !!abierto;
+  $("elegir").setAttribute("aria-expanded", conSelector);
+}
+function abre(a) { abierto = a; selector(); $("mosaico").hidden = true; $("zoom").hidden = true; $("detalle").hidden = false; huella(); pinta(); $("volver").focus(); }
 function cierra() {
-  const a = abierto; abierto = null;
+  const a = abierto; abierto = null; selector();
   quita($("grande").querySelector("img"));
   $("mosaico").hidden = false; $("zoom").hidden = false; $("detalle").hidden = true;
   huella(); pinta(); a?.tarjeta.focus();
 }
 
+$("elegir").addEventListener("click", () => {
+  conSelector = !conSelector; selector();
+  try { localStorage.setItem("selector", conSelector ? "si" : "no"); } catch { /* sin almacenamiento */ }
+});
+$("todos").addEventListener("click", () => { ocultos.clear(); huella(); pinta(); });
+$("ninguno").addEventListener("click", () => { for (const c of alumnos.keys()) ocultos.add(c); huella(); pinta(); });
 $("tiempo").addEventListener("input", e => { enMarcha = false; ve(+e.target.value); });
 $("directo").addEventListener("click", () => ve(fin));
 $("marcha").addEventListener("click", () => {
@@ -303,7 +367,7 @@ addEventListener("keydown", e => {
   const accion = {ArrowLeft: () => { enMarcha = false; salta(-1); }, ArrowRight: () => { enMarcha = false; salta(1); },
     " ": () => $("marcha").click(), End: () => ve(fin), Home: () => { enMarcha = false; ve(inicio); },
     Escape: () => { if (abierto && !document.fullscreenElement) cierra(); }}[e.key];
-  if (!accion || (e.key === " " && e.target.matches("button"))) return;
+  if (!accion || (e.key === " " && e.target.matches("button, input[type=checkbox]"))) return;
   e.preventDefault(); accion();
 });
 setInterval(() => { if (enMarcha) ve(ahora + $("velocidad").value / 4); }, 250);
@@ -314,6 +378,7 @@ function lee() {
   s.onload = s.onerror = () => s.remove();
   document.head.append(s);
 }
+selector();
 lee();
 setInterval(lee, CADA * 1000);
 </script>

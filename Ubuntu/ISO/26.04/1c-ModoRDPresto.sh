@@ -11,6 +11,8 @@
 #  Pasos:
 #    1. Instala y arranca openssh-server: mantenimiento por `ssh root@IP` con
 #       las claves de Autorizados.txt (las puso 1b en /root/.ssh/authorized_keys).
+#       (v1.5) Si el equipo es una máquina virtual de VMware, instala las VMware
+#       Tools (open-vm-tools-desktop), sea profesor o alumno.
 #    2. (v1.3) Espera a que 1d identifique al usuario. Si es PROFESOR (tipo «P»
 #       en EnciendeAlumno.py), o si nadie llega a identificarse, no desinstala
 #       nada y termina.
@@ -25,13 +27,14 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.4-20261223"   # 1.4: con un profesor reactiva snapd, para que funcione Firefox; 1.3: no desinstala nada hasta que 1d identifica al usuario, ni si es profesor; 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
+VERSIONSCRIPT="1.5-20261223"   # 1.5: en una VM de VMware instala las VMware Tools; 1.4: con un profesor reactiva snapd, para que funcione Firefox; 1.3: no desinstala nada hasta que 1d identifica al usuario, ni si es profesor; 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$_DIR/comun.sh"
 # Valor por defecto por si se carga un comun.sh antiguo (copia de la ISO).
 FICHERO_SESION_MODORDP="${FICHERO_SESION_MODORDP:-/run/iac-modordp/sesion}"
+FICHERO_BLOQUEO_MODORDP="${FICHERO_BLOQUEO_MODORDP:-/run/iac-modordp-bloqueo}"
 
 LOG1C="${RAIZLOG}/1c-ModoRDPresto.sh.log"
 mkdir -p "$RAIZLOG"
@@ -69,6 +72,44 @@ if dpkg -s openssh-server >/dev/null 2>&1; then
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
+# 1b. VMware Tools, solo si es una máquina virtual de VMware
+# ═════════════════════════════════════════════════════════════════════════════
+# Antes de esperar al usuario: valen igual para profesor y alumno.
+instala_vmware_tools() {
+    local apt=(apt-get -y -q -o DPkg::Lock::Timeout=600 --no-install-recommends)   # sin el servidor Xorg: la sesión es Wayland
+    if ! dpkg -s open-vm-tools-desktop >/dev/null 2>&1; then
+        log "Máquina virtual de VMware: instalando las VMware Tools..."
+        if ! "${apt[@]}" install open-vm-tools-desktop </dev/null; then
+            warn "Falló; reintento tras apt-get update..."
+            apt-get -q -o DPkg::Lock::Timeout=600 update </dev/null || true
+            "${apt[@]}" install open-vm-tools-desktop </dev/null \
+                || { warn "No se pudieron instalar las VMware Tools (¿sin red?)."; return; }
+        fi
+    fi
+    # El servicio arranca antes de que esté el paquete -desktop: se reinicia para
+    # que cargue sus complementos (ajuste de la resolución).
+    systemctl restart open-vm-tools.service || warn "El servicio open-vm-tools no arranca."
+    log "VMware Tools en marcha."
+}
+# La parte de usuario (portapapeles) se abre al iniciar sesión, y esta ya lo está.
+# Solo con el usuario identificado: antes la cierra la extensión iac-bloqueo.
+abre_vmware_usuario() {
+    dpkg -s open-vm-tools-desktop >/dev/null 2>&1 || return 0
+    pgrep -u "$USUARIO_LIVE" -f 'vmtoolsd -n vmusr' >/dev/null && return 0
+    # 1d anota al usuario un poco antes de quitar el bloqueo.
+    local i; for (( i=0; i<30; i++ )); do [[ -e "$FICHERO_BLOQUEO_MODORDP" ]] || break; sleep 1; done
+    # forking: vmware-user deja un proceso hijo y termina; si no, systemd lo cerraría.
+    timeout 20 systemd-run --user -M "${USUARIO_LIVE}@" --collect --quiet \
+        --unit=iac-vmware-user -p Type=forking /usr/bin/vmware-user \
+        && log "VMware Tools: portapapeles compartido en marcha." \
+        || warn "No se pudo abrir la parte de usuario de las VMware Tools (portapapeles)."
+}
+USUARIO_LIVE="${SUDO_USER:-ubuntu}"
+[[ "$USUARIO_LIVE" == "root" ]] && USUARIO_LIVE="ubuntu"
+VIRTUAL="$(systemd-detect-virt --vm 2>/dev/null)"
+[[ "$VIRTUAL" == "vmware" ]] && instala_vmware_tools
+
+# ═════════════════════════════════════════════════════════════════════════════
 # 2. ¿Quién usa el equipo? A un profesor no se le desinstala nada
 # ═════════════════════════════════════════════════════════════════════════════
 # 1d escribe FICHERO_SESION_MODORDP al validar al usuario. Se espera solo
@@ -86,8 +127,6 @@ espera_sesion() {
         sleep 2
     done
 }
-USUARIO_LIVE="${SUDO_USER:-ubuntu}"
-[[ "$USUARIO_LIVE" == "root" ]] && USUARIO_LIVE="ubuntu"
 # Al terminal del modo RDP (y al log): la salida normal de 1c solo va al log.
 avisa_terminal() {
     log "$*"
@@ -113,6 +152,7 @@ activa_snapd() {
 log "Esperando a saber quién usa el equipo antes de desinstalar..."
 if espera_sesion; then
     USUARIO_SESION="$(sed -n 's/^usuario=//p' "$FICHERO_SESION_MODORDP" | head -n1)"
+    [[ "$VIRTUAL" == "vmware" ]] && abre_vmware_usuario
     if grep -qx 'tipo=P' "$FICHERO_SESION_MODORDP"; then
         log "${USUARIO_SESION} es PROFESOR: no se desinstala nada."
         activa_snapd

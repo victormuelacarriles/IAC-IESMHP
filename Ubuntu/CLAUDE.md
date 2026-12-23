@@ -190,7 +190,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   (v2.2, 2026-12-14): borra todo lo de `~/Desktop` (incluido el icono «Instalar
   Ubuntu») y oculta los iconos automáticos de la extensión DING (`show-home`,
   `show-trash`, `show-network-volumes`, `show-volumes`). Sin bloqueo de pantalla.
-- **1c (v1.4) = resto, lento, por detrás**: instala/arranca `openssh-server`
+- **1c (v1.5) = resto, lento, por detrás**: instala/arranca `openssh-server`
   (`ssh root@IP` con clave), **espera a que 1d identifique al usuario** (v1.3) y,
   si no es profesor, purga LibreOffice y navegadores. Solo espera mientras 1d
   siga vivo; si 1d termina sin identificar a nadie, **no desinstala nada**
@@ -200,6 +200,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   **Con un profesor reactiva snapd** (v1.4): la ISO lo trae enmascarado y Firefox, que
   es un snap, no abre sin él. Antes anula `ubuntu-desktop-installer.service` (servicio de
   usuario que espera a snapd y abriría el instalador). Avisa en el terminal al acabar.
+  **VMware Tools** (v1.5): si `systemd-detect-virt` dice `vmware`, instala
+  `open-vm-tools-desktop` nada más activar SSH, sea profesor o alumno. El proceso de
+  usuario (portapapeles) se abre al identificarse: antes lo cierra `iac-bloqueo`.
   Ningún fallo es fatal.
 - **1d (v1.6, 2026-12-23) = usuario del dominio → su equipo** (el bind LDAP está
   en el fichero aparte `1d-BindAD.py`, misma carpeta o `/iac-iesmhp/`): pregunta por
@@ -317,8 +320,11 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     uno apagado no frena al resto. Mantiene `~/.ssh/iac-alumnos.conf`: `ssh SMRV30` entra
     como root. Con menos de 500 MB libres borra las más antiguas de **su** equipo.
   - **Visor, `1f-Visor.html`** (1f v1.1): 1f lo copia como `Escritorio/Capturas/index.html`.
-    Mosaico de toda el aula con línea de tiempo, reproducción ×1–×60, «En directo» y vista
-    ampliada de un alumno (← → espacio Inicio Fin Esc). Lee `visor/datos.js`, que
+    Mosaico de toda el aula con línea de tiempo, reproducción ×1–×60, «Última captura» y
+    vista ampliada de un alumno (← → espacio Inicio Fin Esc). A la izquierda, lista de alumnos
+    con casillas para elegir a quién se ve; se oculta con «☰ Alumnos». Hay **una tarjeta por
+    usuario y equipo**, «SMRV30 (RDP-SMRV30)»; si el usuario está en varios equipos se añade
+    la IP corta, porque todos se llaman igual. Lee `visor/datos.js`, que
     `1f-RecogeCapturas.py` reescribe en cada vuelta; se carga con `<script>` porque desde
     `file://` el navegador no permite `fetch`. Los nombres salen de `EnciendeAlumno.py`.
     La carpeta es autónoma: copiada a otro sitio se abre igual («copia guardada»).

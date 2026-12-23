@@ -67,6 +67,7 @@ class Alumno:
         self.ultima = "0"        # hora (del alumno) de la última captura traída
         self.contacto = 0.0
         self.vista = 0.0         # cuándo (reloj de este equipo) llegó la última
+        self.ip_corta = ""       # la de sus capturas (ModoRdp-<IP2>): distingue sus equipos
         self.avisado = False     # ya se ha dicho que no responde
         self.hilo = None
 
@@ -121,6 +122,7 @@ def guarda(alumno, flujo):
             os.utime(parcial, (hora, hora))
             parcial.rename(fichero)
             alumno.ultima, alumno.vista = repr(hora), time.time()
+            alumno.ip_corta = miembro.name.split("/")[0][8:]
 
 
 def escribe_ssh_config():
@@ -149,29 +151,34 @@ def nombres_reales():
 
 
 def escribe_datos(nombres):
-    """Lista de todas las capturas que hay en <destino>, para el visor."""
+    """Lista de todas las capturas que hay en <destino>, para el visor.
+
+    Un elemento por usuario y equipo: el mismo usuario puede estar en varios."""
     vistas = {}
     for a in list(alumnos.values()):
         if a.usuario:
-            vistas[a.usuario] = max(a.vista, vistas.get(a.usuario, 0))
+            quien = (a.usuario, a.ip_corta)
+            vistas[quien] = max(a.vista, vistas.get(quien, 0))
     lista = []
     for carpeta in sorted(destino.iterdir()):
         if not carpeta.is_dir() or carpeta.name == "visor":
             continue
-        grupos = {}
+        equipos = {}
         for dia in carpeta.glob("ModoRdp-*/[0-9]*"):
+            grupos = equipos.setdefault(dia.parent.name[8:], {})
             for fichero in os.listdir(dia):
                 m = NOMBRE_CAPTURA.fullmatch(fichero)
                 if m:
                     segundos = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
-                    grupos.setdefault((dia.name, dia.parent.name[8:], m[4]), []).append(segundos)
-        for horas in grupos.values():
-            horas.sort()
-            horas[1:] = [b - a for a, b in zip(horas, horas[1:])]
-        if grupos:
-            lista.append({"u": carpeta.name, "n": nombres.get(carpeta.name.lower(), ""),
-                          "v": round(vistas.get(carpeta.name, 0)),
-                          "g": [{"d": d, "i": i, "x": x, "t": t} for (d, i, x), t in sorted(grupos.items())]})
+                    grupos.setdefault((dia.name, m[4]), []).append(segundos)
+        for ip_corta, grupos in sorted(equipos.items()):
+            for horas in grupos.values():
+                horas.sort()
+                horas[1:] = [b - a for a, b in zip(horas, horas[1:])]
+            if grupos:
+                lista.append({"u": carpeta.name, "i": ip_corta, "n": nombres.get(carpeta.name.lower(), ""),
+                              "v": round(vistas.get((carpeta.name, ip_corta), 0)),
+                              "g": [{"d": d, "x": x, "t": t} for (d, x), t in sorted(grupos.items())]})
     texto = "datos(" + json.dumps({"generado": round(time.time()), "alumnos": lista}, separators=(",", ":")) + ");\n"
     fichero = destino / "visor" / "datos.js"
     parcial = fichero.with_name(".datos.js")
