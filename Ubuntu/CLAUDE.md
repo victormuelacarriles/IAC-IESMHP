@@ -319,6 +319,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     `Escritorio/Capturas/`, con el esquema de la cabina; tiempo límite por equipo, así que
     uno apagado no frena al resto. Mantiene `~/.ssh/iac-alumnos.conf`: `ssh SMRV30` entra
     como root. Con menos de 500 MB libres borra las más antiguas de **su** equipo.
+    **Si el equipo del profesor se apaga y vuelve**, basta con identificarse otra vez: los
+    alumnos aceptan la clave nueva y se trae todo lo que conservan (lo último primero; unos
+    5 min de examen por alumno cada 10 s). Solo falta lo de un alumno que también reiniciara.
   - **Visor, `1f-Visor.html`** (1f v1.1): 1f lo copia como `Escritorio/Capturas/index.html`.
     Mosaico de toda el aula con línea de tiempo, reproducción ×1–×60, «Última captura» y
     vista ampliada de un alumno (← → espacio Inicio Fin Esc). A la izquierda, lista de alumnos
@@ -328,6 +331,8 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     `1f-RecogeCapturas.py` reescribe en cada vuelta; se carga con `<script>` porque desde
     `file://` el navegador no permite `fetch`. Los nombres salen de `EnciendeAlumno.py`.
     La carpeta es autónoma: copiada a otro sitio se abre igual («copia guardada»).
+    ⚠ Un navegador **Flatpak** (p. ej. Edge) solo lee algunas carpetas: desde el Escritorio
+    recibe únicamente `index.html`, y el visor lo avisa. Descargas y Documentos sí valen.
   - **Icono «Guardar capturas en el NAS», `1f-GuardaCapturas.sh`**: copia toda la carpeta
     a `PruebaRapidosX3/Actividad/Capturas/<profesor>/<aaaammdd-hhmm>/`. Pide cada vez la
     contraseña del dominio (no se guarda; un solo intento por contraseña, para no bloquear

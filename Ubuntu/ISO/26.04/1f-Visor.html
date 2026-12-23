@@ -64,7 +64,7 @@
   .pie time { font-variant-numeric:tabular-nums; }
   .pie span { grid-column:1/-1; color:var(--tenue); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .parado .pie time { color:var(--aviso); }
-  #vacio { color:var(--tenue); text-align:center; margin-top:18vh; }
+  #vacio { color:var(--tenue); text-align:center; margin:18vh auto 0; max-width:60ch; }
 
   #detalle { height:100%; display:flex; flex-direction:column; gap:10px; }
   #detalle .barra { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
@@ -147,6 +147,7 @@ let abierto = null;          // alumno en grande
 let enMarcha = false;
 let grabacion = false;       // datos.js ya no se actualiza: es una copia guardada
 let generado = 0;
+let leido = false, fallo = false;   // ¿se ha podido cargar visor/datos.js?
 
 const dos = n => String(n).padStart(2, "0");
 const hora = s => { const d = new Date(s * 1000); return `${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`; };
@@ -161,6 +162,7 @@ function indice(a, t) {
 
 // La llama visor/datos.js al cargarse.
 window.datos = function (d) {
+  leido = true;
   generado = d.generado;
   grabacion = Date.now() / 1000 - generado > 60;
   const vistos = new Set();
@@ -279,7 +281,8 @@ function pinta() {
     (grabacion ? " · copia guardada" : "");
   $("vacio").hidden = elegidos.length > 0 || abierto;
   $("vacio").textContent = alumnos.size ? "No hay ningún alumno marcado en la lista."
-    : "Todavía no hay capturas. Aparecerán aquí en cuanto se conecte un alumno.";
+    : leido ? "Todavía no hay capturas. Aparecerán aquí en cuanto se conecte un alumno."
+    : fallo ? sinDatos() : "Cargando…";
   if (abierto) {
     const i = indice(abierto, ahora), img = $("grande").querySelector("img");
     $("quien").replaceChildren(...conEquipo(abierto), pequeno(
@@ -297,6 +300,14 @@ function pinta() {
   $("directo").classList.toggle("activo", siguiendo);
   $("marcha").textContent = enMarcha ? "❚❚ Pausa" : "▶ Reproducir";
 }
+
+// Un navegador instalado como Flatpak solo lee algunas carpetas. Si esta no es una
+// de ellas, al hacer doble clic recibe únicamente index.html, en /run/user/…/doc/.
+const sinDatos = () => /^\/run\/(user\/\d+|flatpak)\/doc\//.test(location.pathname)
+  ? "Este navegador no tiene permiso para leer la carpeta de las capturas: solo ha recibido index.html. " +
+    "Mueve la carpeta entera a Descargas o a Documentos y abre index.html desde allí, o ábrelo con otro navegador."
+  : "No se encuentra visor/datos.js. Copia la carpeta de las capturas entera (si está en un ZIP, descomprímela) " +
+    "y abre el index.html que hay dentro.";
 
 // Franja sobre la barra: cuándo hay capturas (del alumno abierto, o cuántos de los marcados).
 function huella() {
@@ -375,10 +386,12 @@ setInterval(() => { if (enMarcha) ve(ahora + $("velocidad").value / 4); }, 250);
 function lee() {
   const s = document.createElement("script");
   s.src = "visor/datos.js?" + Date.now();
-  s.onload = s.onerror = () => s.remove();
+  s.onload = () => s.remove();
+  s.onerror = () => { s.remove(); if (!leido) { fallo = true; pinta(); } };
   document.head.append(s);
 }
 selector();
+pinta();
 lee();
 setInterval(lee, CADA * 1000);
 </script>

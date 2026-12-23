@@ -10,6 +10,10 @@
 #  Cada equipo tiene su hilo y un tiempo límite: uno apagado o lento no frena al
 #  resto. Lo que no dé tiempo a traer llega en la vuelta siguiente.
 #
+#  Se pide todo lo que tiene el alumno y falta aquí, de lo más nuevo a lo más
+#  antiguo. Si este equipo se apaga y vuelve a arrancar, se ve enseguida la última
+#  captura y las anteriores van llegando detrás.
+#
 #  También mantiene <ssh_config>, para poder hacer «ssh SMRV30», y la lista de
 #  capturas del visor (<destino>/visor/datos.js; el formato, en 1f-Visor.html).
 #
@@ -24,6 +28,7 @@
 #  <nombres>: EnciendeAlumno.py, de donde sale el nombre real de cada usuario.
 #  Lo que imprime son avisos para el profesor.
 # =============================================================================
+import gzip
 import json
 import os
 import pathlib
@@ -49,14 +54,18 @@ SIN_NOTICIAS = 60         # segundos sin saber de un alumno para avisar
 USUARIO = re.compile(r"[A-Za-z0-9._-]{1,64}")
 CAPTURA = re.compile(r"ModoRdp-[0-9.]{3,7}/[0-9]{8}/(mini/)?ModoRdp-[A-Za-z0-9._-]{1,90}\.(webp|png)")
 
-# Cabecera de 64 caracteres con el usuario y, detrás, un tar con lo nuevo.
+# Recibe comprimida la lista de lo que ya está aquí. Devuelve una cabecera de 64
+# caracteres con el usuario y, detrás, un tar con lo que falta, lo nuevo primero.
+# Se compara por nombre y no por hora: el reloj del alumno puede cambiar.
 REMOTO = """
 export LC_ALL=C
 printf '%-64.64s' "$(sed -n 's/^usuario=//p' /run/iac-modordp/sesion)"
 u="$(sed -n 's/^usuario=//p' /run/iac-modordp/sesion)"
 cd {dir}/"$u" 2>/dev/null || exit 0
-find . -type f -name 'ModoRdp-*' -printf '%T@ %P\\n' | sort -n | awk -v d={desde} '$1 > d' \
-  | head -n {cuantas} | cut -d' ' -f2- | tar --format=pax -cf - -T -
+exec 3<&0
+find . -type f -name 'ModoRdp-*' -printf '%T@ %P\\n' | sort -rn | cut -d' ' -f2- \
+  | awk 'BEGIN {{ while (("gzip -dc <&3" | getline f) > 0) ya[f] }} !($0 in ya)' \
+  | head -n {cuantas} | tar --format=pax -cf - -T -
 """
 
 
@@ -64,7 +73,8 @@ class Alumno:
     def __init__(self, ip):
         self.ip = ip
         self.usuario = None
-        self.ultima = "0"        # hora (del alumno) de la última captura traída
+        self.recibidas = set()   # ficheros ya traídos (aunque luego se borren por falta de sitio)
+        self.ultima = 0.0        # hora (del alumno) del fichero más nuevo de la última vuelta
         self.contacto = 0.0
         self.vista = 0.0         # cuándo (reloj de este equipo) llegó la última
         self.ip_corta = ""       # la de sus capturas (ModoRdp-<IP2>): distingue sus equipos
@@ -81,15 +91,17 @@ def avisa(texto):
 
 
 def recoge(alumno):
-    remoto = REMOTO.format(dir=shlex.quote(DIR_REMOTO), desde=alumno.ultima, cuantas=POR_VUELTA)
+    remoto = REMOTO.format(dir=shlex.quote(DIR_REMOTO), cuantas=POR_VUELTA)
     proceso = subprocess.Popen(
         ["ssh", "-F", "none", "-i", str(clave), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
          "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
          "-o", "LogLevel=ERROR", f"root@{alumno.ip}", remoto],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     reloj = threading.Timer(LIMITE, proceso.kill)
     reloj.start()
     try:
+        with proceso.stdin as entrada:
+            entrada.write(gzip.compress("".join(f + "\n" for f in alumno.recibidas).encode(), 1))
         usuario = proceso.stdout.read(64).decode("ascii", "replace").strip()
         if not USUARIO.fullmatch(usuario) or usuario in (".", ".."):
             return
@@ -109,6 +121,7 @@ def recoge(alumno):
 
 def guarda(alumno, flujo):
     base = destino / alumno.usuario
+    primero = True
     with tarfile.open(fileobj=flujo, mode="r|") as tar:
         for miembro in tar:
             if not (miembro.isreg() and CAPTURA.fullmatch(miembro.name) and miembro.size <= TAM_MAXIMO):
@@ -121,8 +134,13 @@ def guarda(alumno, flujo):
             hora = float(miembro.pax_headers.get("mtime", miembro.mtime))
             os.utime(parcial, (hora, hora))
             parcial.rename(fichero)
-            alumno.ultima, alumno.vista = repr(hora), time.time()
-            alumno.ip_corta = miembro.name.split("/")[0][8:]
+            alumno.recibidas.add(miembro.name)
+            if primero:              # el más nuevo de los que faltaban
+                primero = False
+                if hora > alumno.ultima:     # si no, es solo atraso: no dice que siga vivo
+                    alumno.vista = time.time()
+                    alumno.ip_corta = miembro.name.split("/")[0][8:]
+                alumno.ultima = hora
 
 
 def escribe_ssh_config():
