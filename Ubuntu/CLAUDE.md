@@ -241,7 +241,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `/etc/polkit-1/rules.d/00-iac-00-profesor.rules` (se evalúa antes que la de
   bloqueo de 1b, que no se toca). Si después se identifica un alumno, 1d borra
   los dos, pone otra contraseña aleatoria y quita el bloqueo de pantalla.
-- **1e (v1.7, 2026-12-23) = registro de actividad del examen en el NAS** (la
+- **1e (v1.8, 2026-12-23) = registro de actividad del examen en el NAS** (la
   captura sin destello la hace la **extensión GNOME Shell**
   `iac-captura@iesmhp.local` y la del portal, de respaldo, `1e-CapturaPortal.py`;
   ambas en la misma carpeta o `/iac-iesmhp/`):
@@ -251,7 +251,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   esté o no Remmina conectado** (v1.6; antes solo con una conexión abierta). Aparte
   (v1.7) hace una captura **local** cada `CAPTURAS_LOCAL_INTERVALO` s (5) en
   `DIR_CAPTURAS_LOCAL` (`/var/lib/iac-capturas`, en memoria), donde se conservan todas
-  hasta apagar; la subida al NAS va en otro proceso, así que un NAS caído no las frena. Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
+  hasta apagar; la subida al NAS va en otro proceso, así que un NAS caído no las frena.
+  Cada captura local lleva su miniatura en `mini/` (v1.8, `1e-ConvierteWebp.py`), para
+  el visor del profesor; al NAS no se suben. Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
   (lo primero del trabajo de fondo), con `setsid`. (1) asegura `cifs-utils`
   (ya en la ISO; si no, lo instala); (2) **captura SIN flash** (v1.3): el API interno
   `org.gnome.Shell.Screenshot` solo atiende a una **lista blanca de emisores**
@@ -304,7 +306,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     NAS —robusto, configuración única en el NAS—; (B) montar con una cuenta de
     servicio (proctor) en vez de la del alumno —requiere guardar su contraseña—;
     (C) `setcifsacl` desde el Live —frágil—. Decisión aplazada por el propietario.
-- **1f / 1g (v1.0, 2026-12-23) = supervisión desde el equipo del profesor**, sin NAS.
+- **1f / 1g (1f v1.1, 1g v1.0, 2026-12-23) = supervisión desde el equipo del profesor**, sin NAS.
   Pensada para exámenes en un aula con VLAN propia. Los lanza 1e según quién se
   identifique (y los cambia si después entra otro):
   - **Profesor, `1f-ModoRDPprofesor.sh`**: crea un par de claves SSH de sesión y publica la
@@ -314,6 +316,18 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     `Escritorio/Capturas/`, con el esquema de la cabina; tiempo límite por equipo, así que
     uno apagado no frena al resto. Mantiene `~/.ssh/iac-alumnos.conf`: `ssh SMRV30` entra
     como root. Con menos de 500 MB libres borra las más antiguas de **su** equipo.
+  - **Visor, `1f-Visor.html`** (1f v1.1): 1f lo copia como `Escritorio/Capturas/index.html`.
+    Mosaico de toda el aula con línea de tiempo, reproducción ×1–×60, «En directo» y vista
+    ampliada de un alumno (← → espacio Inicio Fin Esc). Lee `visor/datos.js`, que
+    `1f-RecogeCapturas.py` reescribe en cada vuelta; se carga con `<script>` porque desde
+    `file://` el navegador no permite `fetch`. Los nombres salen de `EnciendeAlumno.py`.
+    La carpeta es autónoma: copiada a otro sitio se abre igual («copia guardada»).
+  - **Icono «Guardar capturas en el NAS», `1f-GuardaCapturas.sh`**: copia toda la carpeta
+    a `PruebaRapidosX3/Actividad/Capturas/<profesor>/<aaaammdd-hhmm>/`. Pide cada vez la
+    contraseña del dominio (no se guarda; un solo intento por contraseña, para no bloquear
+    la cuenta). Mientras copia, la carpeta se llama `….incompleta`. Es **manual**: si el
+    profesor apaga sin pulsarlo, las capturas de cada 5 s se pierden.
+    ⚠ Contiene las pantallas de toda la clase, y los permisos del NAS siguen sin resolver.
   - **Alumno, `1g-ModoRDPalumno.sh`**: busca la clave en su /24 cada ~10 s
     (`1g-BuscaClave.py`) y la autoriza para root solo desde esa IP (`from=`). El profesor
     sabe qué alumnos hay por quién consulta la clave. Lo ve en su terminal.

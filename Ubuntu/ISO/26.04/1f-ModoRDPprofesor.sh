@@ -13,6 +13,9 @@
 #       publica una clave (suplantación, u otro profesor con sesión abierta).
 #    4. Cada RECOGIDA_INTERVALO s trae las capturas de todos los alumnos a
 #       «Escritorio/Capturas» (1f-RecogeCapturas.py). «ssh SMRV30» ya funciona.
+#    5. Capturas/index.html (1f-Visor.html): mosaico del aula con línea de tiempo.
+#    6. Icono «Guardar capturas en el NAS» en el escritorio (1f-GuardaCapturas.sh).
+#       Aquí todo está en memoria: lo que no se guarde se pierde al apagar.
 #
 #  Al terminar (se identifica un alumno en este equipo) retira la clave y guarda
 #  las capturas en /root, donde el alumno no puede verlas.
@@ -22,7 +25,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.0-20261223"
+VERSIONSCRIPT="1.1-20261223"   # 1.1: visor (Capturas/index.html) e icono para guardar en el NAS
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -50,14 +53,16 @@ como_usuario() {
 CLAVE="${HOME_LIVE}/.ssh/iac-profesor"
 SSH_ALUMNOS="${HOME_LIVE}/.ssh/iac-alumnos.conf"
 ESCRITORIO="$(como_usuario xdg-user-dir DESKTOP)"
-CAPTURAS="${ESCRITORIO:-${HOME_LIVE}/Desktop}/Capturas"
+ESCRITORIO="${ESCRITORIO:-${HOME_LIVE}/Desktop}"
+CAPTURAS="${ESCRITORIO}/Capturas"
+ICONO="${ESCRITORIO}/iac-guardar-capturas.desktop"
 DIR_ALUMNOS="/run/iac-profesor/alumnos"
 
 echo "$(date '+%F %T') === 1f-ModoRDPprofesor.sh (vs$VERSIONSCRIPT) iniciado (PID $$) ==="
 
 terminar() {
     trap - EXIT TERM INT
-    rm -f "$CLAVE" "$CLAVE.pub" "$SSH_ALUMNOS"
+    rm -f "$CLAVE" "$CLAVE.pub" "$SSH_ALUMNOS" "$ICONO"
     if [[ -d "$CAPTURAS" ]]; then
         mv "$CAPTURAS" "/root/Capturas-$(date '+%Y%m%d-%H%M%S')"
     fi
@@ -87,16 +92,32 @@ while true; do
     sleep 5
 done &
 
+# ── Visor e icono de guardar ─────────────────────────────────────────────────
+install -d -o "$UID_LIVE" -g "$GID_LIVE" "$CAPTURAS" "$CAPTURAS/visor"
+install -m 644 -o "$UID_LIVE" -g "$GID_LIVE" "$_DIR/1f-Visor.html" "$CAPTURAS/index.html"
+cat > "$ICONO" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Guardar capturas en el NAS
+Icon=document-save
+Exec=sudo -n bash "$_DIR/1f-GuardaCapturas.sh" "$CAPTURAS"
+Terminal=false
+EOF
+chown "$UID_LIVE:$GID_LIVE" "$ICONO"; chmod 755 "$ICONO"
+# Sin esta marca el escritorio lo trata como un fichero de texto.
+como_usuario gio set "$ICONO" metadata::trusted true || echo "No se pudo marcar el icono como de confianza."
+
 # ── 3. Recoger las capturas ──────────────────────────────────────────────────
 while true; do
     como_usuario python3 -I "$_DIR/1f-RecogeCapturas.py" "$DIR_ALUMNOS" "$CLAVE" "$CAPTURAS" \
-        "$SSH_ALUMNOS" "$RECOGIDA_INTERVALO" "$DIR_CAPTURAS_LOCAL" \
+        "$SSH_ALUMNOS" "$RECOGIDA_INTERVALO" "$DIR_CAPTURAS_LOCAL" "$FICHERO_USUARIOS_EQUIPOS" \
         | while IFS= read -r linea; do avisa "$linea"; done
     echo "$(date '+%F %T') La recogida se ha parado: se relanza."
     sleep 5
 done &
 
-avisa "Supervisión activa. Capturas de los alumnos en: ${CAPTURAS}"
+avisa "Supervisión activa. Para ver el aula, abre index.html en la carpeta Capturas del escritorio."
+avisa "Antes de apagar, usa el icono «Guardar capturas en el NAS»: aquí se pierden."
 avisa "Para entrar en el equipo de un alumno: ssh <usuario>  (p. ej. ssh SMRV30)"
 
 # ── 4. Vigilar que nadie más publica una clave ───────────────────────────────

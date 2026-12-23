@@ -1,0 +1,321 @@
+<!doctype html>
+<!-- =============================================================================
+  1f-Visor.html — visor de las capturas del aula (modo RDP, equipo del profesor)
+
+  1f-ModoRDPprofesor.sh lo copia como «Capturas/index.html». Se abre con doble clic,
+  sin servidor: por eso los datos no se leen con fetch (el navegador no lo permite
+  en file://) sino cargando cada 10 s «visor/datos.js», que escribe
+  1f-RecogeCapturas.py. Todo son rutas relativas: una copia de la carpeta entera
+  (la del NAS, por ejemplo) funciona igual en cualquier otro equipo.
+
+  datos.js:  datos({generado, alumnos: [{u, n, v, g: [{d, i, x, t}]}]})
+    u usuario · n nombre · v hora de la última recogida · g grupos de capturas:
+    d día aaaammdd · i IP corta · x extensión · t segundos del día: el primero y,
+    después, lo que pasa entre una y la siguiente.
+============================================================================= -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capturas del aula</title>
+<style>
+  :root { --fondo:#14171c; --panel:#1d2128; --borde:#323843; --texto:#e8eaee; --tenue:#a0a8b5;
+          --vivo:#4cc38a; --aviso:#f2a33c; --acento:#6ea8fe; --ancho:260px; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body { display:flex; flex-direction:column; background:var(--fondo); color:var(--texto);
+         font:15px/1.4 system-ui, "Ubuntu", sans-serif; }
+  button, select { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--borde);
+           border-radius:6px; padding:5px 12px; cursor:pointer; }
+  button:hover { border-color:var(--acento); }
+  :focus-visible { outline:2px solid var(--acento); outline-offset:2px; }
+  [hidden] { display:none !important; }
+
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--borde); }
+  h1 { font-size:17px; margin:0; font-weight:600; }
+  #resumen { color:var(--tenue); flex:1; }
+  header label { display:flex; align-items:center; gap:8px; color:var(--tenue); }
+
+  main { flex:1; min-height:0; overflow:auto; padding:16px; }
+  #mosaico { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(min(var(--ancho),100%), 1fr)); }
+  .alumno { padding:0; text-align:left; background:var(--panel); border:2px solid var(--borde);
+            border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }
+  .alumno.parado { border-color:var(--aviso); }
+  .pantalla { aspect-ratio:16/10; background:#000; display:grid; place-items:center; color:var(--tenue); }
+  .pantalla img { width:100%; height:100%; object-fit:contain; grid-area:1/1; }
+  .parado .pantalla img { opacity:.4; }
+  .pie { padding:7px 10px; display:grid; grid-template-columns:1fr auto; column-gap:8px; }
+  .pie b { font-weight:600; }
+  .pie time { font-variant-numeric:tabular-nums; }
+  .pie span { grid-column:1/-1; color:var(--tenue); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .parado .pie time { color:var(--aviso); }
+  #vacio { color:var(--tenue); text-align:center; margin-top:18vh; }
+
+  #detalle { height:100%; display:flex; flex-direction:column; gap:10px; }
+  #detalle .barra { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  #detalle h2 { font-size:17px; margin:0; flex:1; font-weight:600; }
+  #detalle h2 small { color:var(--tenue); font-weight:400; font-size:14px; }
+  #grande { flex:1; min-height:0; background:#000; border-radius:8px; display:grid; place-items:center; color:var(--tenue); overflow:hidden; }
+  #grande img { max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; grid-area:1/1; min-height:0; }
+
+  footer { border-top:1px solid var(--borde); background:var(--panel); padding:10px 16px; display:grid;
+           grid-template-columns:auto 1fr auto; gap:8px 16px; align-items:center; }
+  #reloj { font-size:22px; font-variant-numeric:tabular-nums; font-weight:600; min-width:5.2em; }
+  #reloj small { display:block; font-size:12px; font-weight:400; color:var(--tenue); }
+  .linea { min-width:0; }
+  #huella { width:100%; height:14px; display:block; }
+  #tiempo { width:100%; margin:2px 0 0; accent-color:var(--acento); display:block; }
+  .extremos { display:flex; justify-content:space-between; color:var(--tenue); font-size:12px; font-variant-numeric:tabular-nums; }
+  .mandos { display:flex; gap:8px; }
+  #directo.activo { border-color:var(--vivo); color:var(--vivo); }
+  @media (max-width:760px) { footer { grid-template-columns:1fr auto; } .linea { grid-column:1/-1; grid-row:2; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Capturas del aula</h1>
+  <div id="resumen" role="status"></div>
+  <label id="zoom">Tamaño <input type="range" id="tamano" min="160" max="640" step="20" value="260"></label>
+</header>
+
+<main>
+  <p id="vacio">Todavía no hay capturas. Aparecerán aquí en cuanto se conecte un alumno.</p>
+  <div id="mosaico"></div>
+  <section id="detalle" hidden>
+    <div class="barra">
+      <button id="volver">← Toda el aula</button>
+      <h2 id="quien"></h2>
+      <button id="previa" title="Flecha izquierda">Captura anterior</button>
+      <button id="proxima" title="Flecha derecha">Captura siguiente</button>
+      <button id="completa">Pantalla completa</button>
+    </div>
+    <div id="grande"><span></span><img alt="" hidden></div>
+  </section>
+</main>
+
+<footer>
+  <div id="reloj">--:--:--</div>
+  <div class="linea">
+    <canvas id="huella" height="14" aria-hidden="true"></canvas>
+    <input type="range" id="tiempo" min="0" max="0" value="0" step="1" aria-label="Momento que se muestra">
+    <div class="extremos"><span id="desde"></span><span id="hasta"></span></div>
+  </div>
+  <div class="mandos">
+    <button id="marcha" title="Barra espaciadora">▶ Reproducir</button>
+    <select id="velocidad" aria-label="Velocidad">
+      <option value="1">×1</option><option value="5">×5</option><option value="10" selected>×10</option>
+      <option value="30">×30</option><option value="60">×60</option>
+    </select>
+    <button id="directo" title="Tecla Fin">En directo</button>
+  </div>
+</footer>
+
+<script>
+"use strict";
+const CADA = 10;          // segundos entre lecturas de datos.js
+const PARADO = 40;        // sin capturas durante estos segundos: se marca al alumno
+const $ = id => document.getElementById(id);
+const alumnos = new Map();   // usuario → {nombre, visto, h: [horas], f: [rutas], tarjeta...}
+let inicio = 0, fin = 0;     // primera y última captura del aula (segundos)
+let ahora = 0;               // momento que se muestra
+let siguiendo = true;        // pegado al final: lo último que haya
+let abierto = null;          // alumno en grande
+let enMarcha = false;
+let grabacion = false;       // datos.js ya no se actualiza: es una copia guardada
+let generado = 0;
+
+const dos = n => String(n).padStart(2, "0");
+const hora = s => { const d = new Date(s * 1000); return `${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`; };
+const fecha = s => new Date(s * 1000).toLocaleDateString("es-ES", {weekday:"long", day:"numeric", month:"long"});
+
+// Índice de la última captura hecha en el momento t o antes; -1 si no hay.
+function indice(a, t) {
+  let bajo = 0, alto = a.h.length;
+  while (bajo < alto) { const m = (bajo + alto) >> 1; if (a.h[m] <= t) bajo = m + 1; else alto = m; }
+  return bajo - 1;
+}
+
+// La llama visor/datos.js al cargarse.
+window.datos = function (d) {
+  generado = d.generado;
+  grabacion = Date.now() / 1000 - generado > 60;
+  const vistos = new Set();
+  for (const x of d.alumnos) {
+    vistos.add(x.u);
+    const a = alumnos.get(x.u) ?? nuevo(x.u);
+    a.nombre = x.n; a.visto = x.v; a.h = []; a.f = [];
+    const todas = [];
+    for (const g of x.g) {
+      const dia = new Date(+g.d.slice(0, 4), +g.d.slice(4, 6) - 1, +g.d.slice(6, 8));
+      let s = 0;
+      for (const paso of g.t) {
+        s += paso;
+        const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+        dia.setHours(h, m, s % 60, 0);
+        const carpeta = `${x.u}/ModoRdp-${g.i}/${g.d}/`;
+        const nombre = `ModoRdp-${x.u}-${g.i}-${g.d}-${dos(h)}${dos(m)}${dos(s % 60)}`;
+        todas.push([dia.getTime() / 1000, [carpeta, nombre, g.x]]);
+      }
+    }
+    todas.sort((p, q) => p[0] - q[0]);
+    for (const [h, f] of todas) { a.h.push(h); a.f.push(f); }
+  }
+  for (const [u, a] of alumnos) if (!vistos.has(u)) { a.tarjeta.remove(); alumnos.delete(u); }
+  const conDatos = [...alumnos.values()].filter(a => a.h.length);
+  if (conDatos.length) {
+    inicio = Math.min(...conDatos.map(a => a.h[0]));
+    fin = Math.max(...conDatos.map(a => a.h[a.h.length - 1]));
+  }
+  $("vacio").hidden = conDatos.length > 0;
+  if (siguiendo || ahora < inicio) ahora = siguiendo ? fin : inicio;
+  $("tiempo").min = inicio; $("tiempo").max = fin;
+  if (abierto && !alumnos.has(abierto.usuario)) cierra();
+  huella(); pinta();
+};
+
+function nuevo(usuario) {
+  const t = document.createElement("button");
+  t.className = "alumno";
+  t.innerHTML = '<div class="pantalla"><span></span><img alt="" hidden></div>' +
+                '<div class="pie"><b></b><time></time><span></span></div>';
+  const a = {usuario, tarjeta: t, img: t.querySelector("img"), hueco: t.querySelector(".pantalla span"),
+             reloj: t.querySelector("time"), rotulo: t.querySelector(".pie span"), h: [], f: [], ruta: ""};
+  t.querySelector("b").textContent = usuario;
+  t.addEventListener("click", () => abre(a));
+  alumnos.set(usuario, a);
+  const orden = [...alumnos.keys()].sort((p, q) => p.localeCompare(q, "es", {numeric: true}));
+  const detras = alumnos.get(orden[orden.indexOf(usuario) + 1]);
+  $("mosaico").insertBefore(t, detras ? detras.tarjeta : null);
+  return a;
+}
+
+// Cambia la imagen cuando la nueva ya está cargada, para que no parpadee. Si no
+// hay miniatura se usa la captura entera.
+function muestra(img, rutas) {
+  if (img.dataset.ruta === rutas[0]) return;
+  img.dataset.ruta = rutas[0];
+  const prueba = i => {
+    const n = new Image();
+    n.onload = () => { if (img.dataset.ruta === rutas[0]) { img.src = n.src; img.hidden = false; } };
+    n.onerror = () => { if (i + 1 < rutas.length && img.dataset.ruta === rutas[0]) prueba(i + 1); };
+    n.src = rutas[i];
+  };
+  prueba(0);
+}
+function quita(img) { img.hidden = true; img.removeAttribute("src"); img.dataset.ruta = ""; }
+
+const entera = ([c, n, x]) => `${c}${n}.${x}`;
+const mini = ([c, n]) => `${c}mini/${n}.webp`;
+
+// En directo se compara con la hora de recogida (reloj del profesor); hacia atrás,
+// con la hora de la propia captura.
+const estaParado = (a, i) => siguiendo
+  ? !grabacion && generado - a.visto > PARADO
+  : ahora - a.h[i] > PARADO;
+
+function pinta() {
+  let activos = 0;
+  for (const a of alumnos.values()) {
+    const i = indice(a, ahora);
+    const parado = i >= 0 && estaParado(a, i);
+    if (i >= 0 && !parado) activos++;
+    a.tarjeta.classList.toggle("parado", parado);
+    a.rotulo.textContent = a.nombre || "\u00a0";
+    a.reloj.textContent = i < 0 ? "" : hora(a.h[i]);
+    a.reloj.title = parado ? "Sin capturas desde esta hora" : "";
+    if (i < 0) { quita(a.img); a.hueco.textContent = "Aún no conectado"; }
+    else { a.hueco.textContent = ""; if (!abierto) muestra(a.img, [mini(a.f[i]), entera(a.f[i])]); }
+  }
+  $("resumen").textContent = !alumnos.size ? "" :
+    `${activos} de ${alumnos.size} ${alumnos.size === 1 ? "alumno" : "alumnos"} con imagen` +
+    (grabacion ? " · copia guardada" : "");
+  if (abierto) {
+    const i = indice(abierto, ahora), img = $("grande").querySelector("img");
+    $("quien").replaceChildren(abierto.usuario + " ", Object.assign(document.createElement("small"),
+      {textContent: [abierto.nombre, i < 0 ? "" : hora(abierto.h[i]) + (estaParado(abierto, i) ? " (sin capturas desde entonces)" : "")].filter(Boolean).join(" · ")}));
+    $("grande").querySelector("span").textContent = i < 0 ? "Aún no conectado" : "";
+    if (i < 0) quita(img); else muestra(img, [entera(abierto.f[i])]);
+    $("previa").disabled = i <= 0;
+    $("proxima").disabled = i >= abierto.h.length - 1;
+  }
+  $("reloj").replaceChildren(fin ? hora(ahora) : "--:--:--",
+    Object.assign(document.createElement("small"), {textContent: fin ? fecha(ahora) : ""}));
+  $("tiempo").value = ahora;
+  $("tiempo").setAttribute("aria-valuetext", fin ? hora(ahora) : "");
+  $("desde").textContent = fin ? hora(inicio) : ""; $("hasta").textContent = fin ? hora(fin) : "";
+  $("directo").classList.toggle("activo", siguiendo);
+  $("directo").textContent = grabacion ? "Ir al final" : siguiendo ? "● En directo" : "En directo";
+  $("marcha").textContent = enMarcha ? "❚❚ Pausa" : "▶ Reproducir";
+}
+
+// Franja sobre la barra: cuándo hay capturas (del alumno abierto, o cuántos del aula).
+function huella() {
+  const c = $("huella"), ancho = c.width = c.clientWidth || 1, g = c.getContext("2d");
+  const lista = abierto ? [abierto] : [...alumnos.values()];
+  const total = Math.max(1, fin - inicio);
+  g.fillStyle = getComputedStyle(document.body).getPropertyValue("--acento");
+  g.globalAlpha = Math.max(0.12, 0.9 / Math.max(1, lista.length));
+  for (const a of lista) {
+    let desde = null, previa = null;
+    const tramo = () => { const x = (desde - inicio) / total * ancho;
+      g.fillRect(x, 3, Math.max(1, (previa - desde) / total * ancho), 8); };
+    for (const h of a.h) {
+      if (desde === null) desde = h; else if (h - previa > PARADO) { tramo(); desde = h; }
+      previa = h;
+    }
+    if (desde !== null) tramo();
+  }
+}
+
+function ve(t) {   // va a un momento
+  ahora = Math.min(fin, Math.max(inicio, t));
+  siguiendo = ahora >= fin;
+  if (siguiendo) enMarcha = false;
+  pinta();
+}
+function salta(sentido) {
+  if (!abierto) { ve(ahora + sentido * 5); return; }
+  const i = indice(abierto, ahora) + sentido;
+  if (i >= 0 && i < abierto.h.length) ve(abierto.h[i]);
+}
+function abre(a) { abierto = a; $("mosaico").hidden = true; $("zoom").hidden = true; $("detalle").hidden = false; huella(); pinta(); $("volver").focus(); }
+function cierra() {
+  const a = abierto; abierto = null;
+  quita($("grande").querySelector("img"));
+  $("mosaico").hidden = false; $("zoom").hidden = false; $("detalle").hidden = true;
+  huella(); pinta(); a?.tarjeta.focus();
+}
+
+$("tiempo").addEventListener("input", e => { enMarcha = false; ve(+e.target.value); });
+$("directo").addEventListener("click", () => ve(fin));
+$("marcha").addEventListener("click", () => {
+  if (!enMarcha && siguiendo) ve(inicio);        // desde el final no hay nada que reproducir
+  enMarcha = !enMarcha && fin > inicio; pinta();
+});
+$("volver").addEventListener("click", cierra);
+$("previa").addEventListener("click", () => { enMarcha = false; salta(-1); });
+$("proxima").addEventListener("click", () => { enMarcha = false; salta(1); });
+$("completa").addEventListener("click", () => document.fullscreenElement ? document.exitFullscreen() : $("grande").requestFullscreen());
+$("tamano").addEventListener("input", e => document.documentElement.style.setProperty("--ancho", e.target.value + "px"));
+addEventListener("resize", huella);
+addEventListener("keydown", e => {
+  if (e.target.matches("select, input#tamano") || e.ctrlKey || e.altKey || e.metaKey) return;
+  const accion = {ArrowLeft: () => { enMarcha = false; salta(-1); }, ArrowRight: () => { enMarcha = false; salta(1); },
+    " ": () => $("marcha").click(), End: () => ve(fin), Home: () => { enMarcha = false; ve(inicio); },
+    Escape: () => { if (abierto && !document.fullscreenElement) cierra(); }}[e.key];
+  if (!accion || (e.key === " " && e.target.matches("button"))) return;
+  e.preventDefault(); accion();
+});
+setInterval(() => { if (enMarcha) ve(ahora + $("velocidad").value / 4); }, 250);
+
+function lee() {
+  const s = document.createElement("script");
+  s.src = "visor/datos.js?" + Date.now();
+  s.onload = s.onerror = () => s.remove();
+  document.head.append(s);
+}
+lee();
+setInterval(lee, CADA * 1000);
+</script>
+</body>
+</html>

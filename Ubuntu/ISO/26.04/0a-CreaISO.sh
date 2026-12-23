@@ -40,7 +40,7 @@ RDP_CAPTURAS_PY="${SCRIPT_DIR}/1e-CapturaPortal.py" # captura por el portal de 1
 RDP_EXT_BLOQUEO="${SCRIPT_DIR}/iac-bloqueo@iesmhp.local" # extensión GNOME Shell: sin aplicaciones hasta identificarse (1b)
 RDP_WEBP_PY="${SCRIPT_DIR}/1e-ConvierteWebp.py"     # PNG → WebP de 1e (código aparte)
 RDP_SUPERVISION=(1f-ModoRDPprofesor.sh 1f-PublicaClave.py 1f-RecogeCapturas.py
-                 1g-ModoRDPalumno.sh 1g-BuscaClave.py)   # supervisión del profesor (los lanza 1e)
+                 1f-Visor.html 1f-GuardaCapturas.sh 1g-ModoRDPalumno.sh 1g-BuscaClave.py)   # supervisión del profesor (los lanza 1e)
 RDP_EXT_CAPTURA="${SCRIPT_DIR}/iac-captura@iesmhp.local" # extensión GNOME Shell: captura sin destello (1e)
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"

@@ -6,10 +6,12 @@
 #  entra por SSH, a la vez, en todos los alumnos que han consultado la clave y se
 #  trae las capturas nuevas a <destino>, con el mismo esquema que la cabina:
 #    <usuario>/ModoRdp-<IP2>/<aaaammdd>/ModoRdp-<usuario>-<IP2>-<fecha>-<hora>.webp
+#  y, en la subcarpeta «mini», una miniatura de cada una.
 #  Cada equipo tiene su hilo y un tiempo límite: uno apagado o lento no frena al
 #  resto. Lo que no dé tiempo a traer llega en la vuelta siguiente.
 #
-#  También mantiene <ssh_config>, para poder hacer «ssh SMRV30».
+#  También mantiene <ssh_config>, para poder hacer «ssh SMRV30», y la lista de
+#  capturas del visor (<destino>/visor/datos.js; el formato, en 1f-Visor.html).
 #
 #  El contenido viene de equipos de alumnos: solo se aceptan ficheros normales con
 #  el nombre y el tamaño esperados; lo demás se descarta.
@@ -18,9 +20,11 @@
 #  ESTE equipo; los alumnos conservan las suyas y la cabina también.
 #
 #  Uso: python3 -I 1f-RecogeCapturas.py <dir_alumnos> <clave> <destino>
-#                                       <ssh_config> <intervalo> <dir_remoto>
+#                                       <ssh_config> <intervalo> <dir_remoto> <nombres>
+#  <nombres>: EnciendeAlumno.py, de donde sale el nombre real de cada usuario.
 #  Lo que imprime son avisos para el profesor.
 # =============================================================================
+import json
 import os
 import pathlib
 import re
@@ -35,14 +39,15 @@ import time
 dir_alumnos, clave, destino, ssh_config = map(pathlib.Path, sys.argv[1:5])
 INTERVALO = int(sys.argv[5])
 DIR_REMOTO = sys.argv[6]
+NOMBRES = pathlib.Path(sys.argv[7])
 
 LIMITE = 20               # segundos por alumno y vuelta
-POR_VUELTA = 60           # capturas por alumno y vuelta: el atraso se recupera poco a poco
+POR_VUELTA = 120          # ficheros por alumno y vuelta (captura + miniatura): el atraso se recupera poco a poco
 TAM_MAXIMO = 10 * 2**20   # bytes por captura
 LIBRE_MINIMO = 500 * 2**20
 SIN_NOTICIAS = 60         # segundos sin saber de un alumno para avisar
 USUARIO = re.compile(r"[A-Za-z0-9._-]{1,64}")
-CAPTURA = re.compile(r"ModoRdp-[0-9.]{3,7}/[0-9]{8}/ModoRdp-[A-Za-z0-9._-]{1,90}\.(webp|png)")
+CAPTURA = re.compile(r"ModoRdp-[0-9.]{3,7}/[0-9]{8}/(mini/)?ModoRdp-[A-Za-z0-9._-]{1,90}\.(webp|png)")
 
 # Cabecera de 64 caracteres con el usuario y, detrás, un tar con lo nuevo.
 REMOTO = """
@@ -61,6 +66,7 @@ class Alumno:
         self.usuario = None
         self.ultima = "0"        # hora (del alumno) de la última captura traída
         self.contacto = 0.0
+        self.vista = 0.0         # cuándo (reloj de este equipo) llegó la última
         self.avisado = False     # ya se ha dicho que no responde
         self.hilo = None
 
@@ -114,7 +120,7 @@ def guarda(alumno, flujo):
             hora = float(miembro.pax_headers.get("mtime", miembro.mtime))
             os.utime(parcial, (hora, hora))
             parcial.rename(fichero)
-            alumno.ultima = repr(hora)
+            alumno.ultima, alumno.vista = repr(hora), time.time()
 
 
 def escribe_ssh_config():
@@ -130,6 +136,49 @@ def escribe_ssh_config():
         parcial.rename(ssh_config)
 
 
+NOMBRE_CAPTURA = re.compile(r"ModoRdp-.*-[0-9]{8}-([0-9]{2})([0-9]{2})([0-9]{2})\.(webp|png)")
+
+
+def nombres_reales():
+    """usuario en minúsculas → nombre, de las filas de DATOS_USUARIOS."""
+    fila = re.compile(r'^\s*\["([^"]+)"(?:\s*,\s*"[^"]*"){3}\s*,\s*"([^"]*)"', re.MULTILINE)
+    try:
+        return {u.lower(): " ".join(n.split()) for u, n in fila.findall(NOMBRES.read_text())}
+    except OSError:
+        return {}
+
+
+def escribe_datos(nombres):
+    """Lista de todas las capturas que hay en <destino>, para el visor."""
+    vistas = {}
+    for a in list(alumnos.values()):
+        if a.usuario:
+            vistas[a.usuario] = max(a.vista, vistas.get(a.usuario, 0))
+    lista = []
+    for carpeta in sorted(destino.iterdir()):
+        if not carpeta.is_dir() or carpeta.name == "visor":
+            continue
+        grupos = {}
+        for dia in carpeta.glob("ModoRdp-*/[0-9]*"):
+            for fichero in os.listdir(dia):
+                m = NOMBRE_CAPTURA.fullmatch(fichero)
+                if m:
+                    segundos = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+                    grupos.setdefault((dia.name, dia.parent.name[8:], m[4]), []).append(segundos)
+        for horas in grupos.values():
+            horas.sort()
+            horas[1:] = [b - a for a, b in zip(horas, horas[1:])]
+        if grupos:
+            lista.append({"u": carpeta.name, "n": nombres.get(carpeta.name.lower(), ""),
+                          "v": round(vistas.get(carpeta.name, 0)),
+                          "g": [{"d": d, "i": i, "x": x, "t": t} for (d, i, x), t in sorted(grupos.items())]})
+    texto = "datos(" + json.dumps({"generado": round(time.time()), "alumnos": lista}, separators=(",", ":")) + ");\n"
+    fichero = destino / "visor" / "datos.js"
+    parcial = fichero.with_name(".datos.js")
+    parcial.write_text(texto)
+    parcial.rename(fichero)
+
+
 aviso_espacio = False
 
 
@@ -141,13 +190,15 @@ def haz_sitio():
     ficheros = sorted(destino.glob("*/ModoRdp-*/*/ModoRdp-*"), key=lambda f: f.stat().st_mtime)
     for f in ficheros[:max(1, len(ficheros) // 10)]:
         f.unlink(missing_ok=True)
+        (f.parent / "mini" / (f.stem + ".webp")).unlink(missing_ok=True)
     if not aviso_espacio:
         aviso_espacio = True
         avisa("AVISO: queda poca memoria. Se van borrando las capturas más antiguas de este equipo.")
 
 
-destino.mkdir(parents=True, exist_ok=True)
+(destino / "visor").mkdir(parents=True, exist_ok=True)
 escribe_ssh_config()
+nombres = nombres_reales()
 while True:
     inicio = time.monotonic()
     for marca in dir_alumnos.iterdir():
@@ -160,4 +211,9 @@ while True:
             a.avisado = True
             avisa(f"AVISO: {a.usuario} ({a.ip}) no responde.")
     haz_sitio()
+    nombres = nombres or nombres_reales()
+    try:
+        escribe_datos(nombres)
+    except OSError as error:      # p. ej., una carpeta que alguien borra a la vez
+        print(f"Lista del visor: {error}", file=sys.stderr)
     time.sleep(max(1.0, INTERVALO - (time.monotonic() - inicio)))

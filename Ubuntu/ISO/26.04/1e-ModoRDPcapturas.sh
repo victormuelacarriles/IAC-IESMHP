@@ -31,7 +31,8 @@
 #    6. Cada CAPTURAS_LOCAL_INTERVALO s captura la pantalla completa (con Remmina
 #       conectado o no), la pasa a WebP (1e-ConvierteWebp.py) y la guarda en
 #       DIR_CAPTURAS_LOCAL, donde se conservan todas hasta apagar. De ahí las
-#       recoge el equipo del profesor (1f-RecogeCapturas.py).
+#       recoge el equipo del profesor (1f-RecogeCapturas.py), con una miniatura de
+#       cada una (subcarpeta «mini») para su visor. Al NAS no van las miniaturas.
 #    7. Aparte, cada CAPTURAS_INTERVALO s sube la última al NAS. Va en otro
 #       proceso: un NAS lento o caído no frena las capturas locales.
 #
@@ -53,7 +54,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.7-20261223"   # 1.7: captura local cada 5 s aparte de la subida al NAS; lanza 1f (profesor) o 1g (alumno); 1.6: captura siempre, esté o no Remmina conectado; 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.8-20261223"   # 1.8: miniatura de cada captura para el visor del profesor; 1.7: captura local cada 5 s aparte de la subida al NAS; lanza 1f (profesor) o 1g (alumno); 1.6: captura siempre, esté o no Remmina conectado; 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -319,16 +320,16 @@ ip_corta() {
 AVISO_WEBP=0; AVISO_CAPTURA=0; AVISO_SITIO=0
 ULTIMA_CAPTURA="${DIR_RUN}/ultima-captura"   # ruta relativa de la última
 captura_local() {   # $1 = usuario
-    local local_png="${DIR_RUN}/captura.png" local_webp="${DIR_RUN}/captura.webp"
+    local local_png="${DIR_RUN}/captura.png" local_webp="${DIR_RUN}/captura.webp" local_mini="${DIR_RUN}/mini.webp"
     local origen ext ip2 fecha dir nombre
-    rm -f "$local_png" "$local_webp"
+    rm -f "$local_png" "$local_webp" "$local_mini"
     if ! captura_en "$local_png"; then
         [[ $AVISO_CAPTURA -eq 1 ]] || { AVISO_CAPTURA=1; warn_t "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."; }
         return 1
     fi
     AVISO_CAPTURA=0
     fecha="$(date '+%Y%m%d-%H%M%S')"
-    if nice python3 -I "$PY_WEBP_FILE" "$local_png" "$local_webp" >/dev/null 2>>"$LOG1E" && [[ -s "$local_webp" ]]; then
+    if nice python3 -I "$PY_WEBP_FILE" "$local_png" "$local_webp" "$local_mini" >/dev/null 2>>"$LOG1E" && [[ -s "$local_webp" ]]; then
         origen="$local_webp"; ext=webp
     else
         [[ $AVISO_WEBP -eq 1 ]] || { AVISO_WEBP=1; warn "No se pudo convertir a WebP: se guarda en PNG."; }
@@ -337,11 +338,14 @@ captura_local() {   # $1 = usuario
     ip2="$(ip_corta)"
     dir="$1/${PREFIJO_CAPTURAS}-${ip2}/${fecha%-*}"
     nombre="${PREFIJO_CAPTURAS}-$1-${ip2}-${fecha}.${ext}"
-    mkdir -p "${DIR_CAPTURAS_LOCAL}/${dir}" \
-        && cp "$origen" "${DIR_CAPTURAS_LOCAL}/${dir}/.${nombre}" \
+    # La miniatura, antes: cuando el profesor ve la captura, ya la tiene.
+    mkdir -p "${DIR_CAPTURAS_LOCAL}/${dir}/mini"
+    [[ ! -s "$local_mini" ]] || { cp "$local_mini" "${DIR_CAPTURAS_LOCAL}/${dir}/mini/.${nombre%.*}.webp" \
+        && mv -f "${DIR_CAPTURAS_LOCAL}/${dir}/mini/.${nombre%.*}.webp" "${DIR_CAPTURAS_LOCAL}/${dir}/mini/${nombre%.*}.webp"; }
+    cp "$origen" "${DIR_CAPTURAS_LOCAL}/${dir}/.${nombre}" \
         && mv -f "${DIR_CAPTURAS_LOCAL}/${dir}/.${nombre}" "${DIR_CAPTURAS_LOCAL}/${dir}/${nombre}" \
         && echo "${dir}/${nombre}" > "${ULTIMA_CAPTURA}.tmp" && mv -f "${ULTIMA_CAPTURA}.tmp" "$ULTIMA_CAPTURA"
-    rm -f "$local_png" "$local_webp"
+    rm -f "$local_png" "$local_webp" "$local_mini"
 }
 # Se conservan todas, pero el Live está en memoria: si queda muy poca (menos de
 # 300 MB) se borran las más antiguas antes que dejar el equipo colgado.
