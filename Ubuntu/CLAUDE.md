@@ -157,10 +157,18 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   usuario** mientras **1c va por detrás** (salida solo a log). El alumno no
   espera a red/clonado/limpieza y, sin nadie delante, la pregunta no retrasa
   el SSH (regla headless 3).
-- **1b (v2.2) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
+- **Sin otras aplicaciones hasta identificarse** (2026-12-23): 1b crea
+  `/run/iac-modordp-bloqueo` (`FICHERO_BLOQUEO_MODORDP`, de root) y activa la
+  extensión GNOME `iac-bloqueo@iesmhp.local`, que mientras exista el fichero cierra
+  toda ventana que no sea el terminal de la pregunta (también lo ya abierto y otros
+  terminales). 1d lo borra al validar. Sin terminal, 1d deja permitido solo Remmina.
+  La extensión tiene que venir en la ISO (`0a` v1.9): GNOME Shell no carga las que se
+  añaden con la sesión abierta. Si no se activa, 1b lo avisa y sigue sin bloqueo.
+- **1b (v2.5) = parte rápida, sin red**: no toca discos. Configura Remmina (teclado español global
   `rdp_keyboard_layout=40A`; **una sola** conexión `10.0.32.X-CAMBIAME!` con
   destino `10.0.32.X` — la X es **literal**, la cambia el alumno — (v1.1),
-  ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa); **ya no
+  ubuntu/ubuntu cifrada con el `secret` del pref, pantalla completa; sin agrupar
+  pestañas: `tab_mode=3`, «Tab grouping = None», v2.4); **ya no
   lo lanza** (v2.1: lo abre 1d). Después bloquea al usuario `ubuntu`: contraseña aleatoria
   (solo en `/root/IAC-ModoRDP-password-ubuntu.txt`), fuera de `sudo`, sin
   `NOPASSWD` de casper, regla polkit que niega instalar; claves de
@@ -172,12 +180,15 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   (v2.2, 2026-12-14): borra todo lo de `~/Desktop` (incluido el icono «Instalar
   Ubuntu») y oculta los iconos automáticos de la extensión DING (`show-home`,
   `show-trash`, `show-network-volumes`, `show-volumes`). Sin bloqueo de pantalla.
-- **1c (v1.2) = resto, lento, por detrás**: instala/arranca `openssh-server`
-  (`ssh root@IP` con clave) y purga LibreOffice y navegadores. **Sin
+- **1c (v1.3) = resto, lento, por detrás**: instala/arranca `openssh-server`
+  (`ssh root@IP` con clave), **espera a que 1d identifique al usuario** (v1.3) y,
+  si no es profesor, purga LibreOffice y navegadores. Solo espera mientras 1d
+  siga vivo; si 1d termina sin identificar a nadie, **no desinstala nada**
+  (excepción: ISO con un 1d anterior a v1.5, que no anota el tipo). **Sin
   `apt-get autoremove`** (v1.2): corre mientras el alumno usa Remmina y, tras
   quitar los metapaquetes del escritorio, podría llevarse Remmina o la sesión.
   Ningún fallo es fatal.
-- **1d (v1.4, 2026-12-14) = usuario del dominio → su equipo** (el bind LDAP está
+- **1d (v1.6, 2026-12-23) = usuario del dominio → su equipo** (el bind LDAP está
   en el fichero aparte `1d-BindAD.py`, misma carpeta o `/iac-iesmhp/`): pregunta por
   `/dev/tty` el usuario del dominio y la contraseña (con asteriscos) y la valida
   con un **bind LDAP simple** `usuario@iesmhp.local` (Python puro, sin `ldap3`
@@ -203,7 +214,21 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   avisa de que «la sesión va a ser monitorizada por el profesorado del centro;
   se van a guardar capturas de pantalla cada `CAPTURAS_INTERVALO` s». Sustituye
   al destello que antes mostraba cada captura (ver 1e).
-- **1e (v1.3, 2026-12-14) = registro de actividad del examen en el NAS** (la
+  **Nombre del equipo** (v1.5): tras validar pasa a `RDP-<usuario>`
+  (`hostnamectl` + `/etc/hosts`; lo que no sea letra, número o guion → `-`).
+  **Profesores** (v1.5): si la fila del usuario en `DATOS_USUARIOS` es de tipo
+  `P`, lo indica en el terminal, no muestra el aviso de monitorización y no deja
+  credenciales. 1d escribe `usuario=` y `tipo=` (`P`/`A`) en
+  `FICHERO_SESION_MODORDP` (`/run/iac-modordp/sesion`): con `P`, 1c no desinstala
+  nada y 1e no captura. Además (v1.6) recupera la administración que quitó 1b,
+  **sin contraseña**. Para que nadie más lo aproveche, la contraseña de `ubuntu`
+  pasa a ser **la suya del dominio** (solo queda el hash) y la pantalla se bloquea
+  a los `BLOQUEO_PANTALLA_PROFESOR` s sin uso (300) — solo con profesores:
+  `/etc/sudoers.d/iac-modordp-profesor` (NOPASSWD) y
+  `/etc/polkit-1/rules.d/00-iac-00-profesor.rules` (se evalúa antes que la de
+  bloqueo de 1b, que no se toca). Si después se identifica un alumno, 1d borra
+  los dos, pone otra contraseña aleatoria y quita el bloqueo de pantalla.
+- **1e (v1.4, 2026-12-23) = registro de actividad del examen en el NAS** (la
   captura sin destello la hace la **extensión GNOME Shell**
   `iac-captura@iesmhp.local` y la del portal, de respaldo, `1e-CapturaPortal.py`;
   ambas en la misma carpeta o `/iac-iesmhp/`):
@@ -235,9 +260,16 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   (`10.0.1.100`); (5) monta `//NAS/PruebaRapidosX3/Actividad/Capturas`
   (`NAS_RUTA_CAPTURAS`) con el usuario del dominio (prueba dominio `IESMHP`,
   luego `iesmhp.local`, luego sin dominio), solo root, y crea la subcarpeta
-  `<usuario>`; (6) sube `<usuario>/AAAA-MM-DD_HH-MM-SS_<IP>.png`. Headless: si el
+  `<usuario>`; (6) pasa la captura a **WebP** (`1e-ConvierteWebp.py`, con el
+  `python3-pil` que ya trae el Live: guarda la variante que menos ocupe, sin
+  pérdida o con calidad 75; si falla, sube el PNG) y la guarda (v1.4) como
+  `<usuario>/ModoRdp-<IP2>/<aaaammdd>/ModoRdp-<usuario>-<IP2>-<aaaammdd>-<hhmmss>.webp`.
+  `ModoRdp` es fijo (`PREFIJO_CAPTURAS`) e `IP2` son los dos últimos octetos de la
+  IP del **terminal de origen** (p. ej. `33.45`), no la del equipo remoto: con
+  varias pantallas podría haber varios. Headless: si el
   NAS o el montaje fallan, reintenta cada minuto; nunca pregunta. Variables en
-  `comun.sh` (`NAS_*`, `CAPTURAS_INTERVALO`, `FICHERO_CRED_MODORDP`). `cifs-utils`
+  `comun.sh` (`NAS_*`, `CAPTURAS_INTERVALO`, `PREFIJO_CAPTURAS`,
+  `FICHERO_CRED_MODORDP`, `FICHERO_SESION_MODORDP`). `cifs-utils`
   se incluye en la ISO (`0a-CreaISO.sh` v1.5). ⚠ **Por validar en el Live real**
   (v1.3): que la extensión se habilite y capture sin destello; si no, 1e cae al
   portal (destello) y lo avisa en el log. La prueba local la bloqueó el control

@@ -12,15 +12,19 @@
 #      (SSH, desinstalar LibreOffice y navegadores).
 #
 #  Pasos (en este orden):
+#    0. (v2.5) Impide abrir otras aplicaciones hasta que 1d valide al usuario
+#       (extensión iac-bloqueo@iesmhp.local + FICHERO_BLOQUEO_MODORDP).
 #    1. Comprueba Remmina + plugin RDP (vienen en el Live de 26.04; solo si
 #       faltasen se intenta instalar, y eso sí necesita red).
 #    2. Configura Remmina para el usuario del Live (ubuntu):
 #         - teclado ESPAÑOL (0x040A) en TODAS las conexiones RDP (remmina.pref)
+#         - sin agrupar pestañas (Apariencia → Tab grouping = None)
 #         - UNA conexión «10.0.32.X-CAMBIAME!» con destino 10.0.32.X (la X se
 #           deja LITERAL: el alumno pone el último octeto de su equipo),
 #           usuario ubuntu / contraseña ubuntu, a pantalla completa.
 #    3. (v2.1) Ya no lanza Remmina: lo abre 1d-ModoRDPusuario.sh.
-#    4. Bloquea la administración del equipo al usuario del Live:
+#    4. Bloquea la administración del equipo al usuario del Live (si luego se
+#       identifica un profesor, 1d se la devuelve sin contraseña):
 #         - contraseña ALEATORIA (guardada solo en /root, 600; no se muestra)
 #         - fuera del grupo sudo, sin el NOPASSWD de casper, sin credenciales
 #           sudo en caché, root bloqueado y regla polkit que niega instalar
@@ -39,7 +43,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="2.3-20261215"   # 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d); 2.2: escritorio sin iconos (incluido el del instalador); 2.3: claves de Autorizados.txt también para el usuario del Live (ssh ubuntu@IP)
+VERSIONSCRIPT="2.5-20261223"   # 2.5: sin otras aplicaciones hasta identificarse; 2.4: Remmina sin agrupar pestañas (tab_mode=3); 1.1: una sola conexión, 10.0.32.X; 2.0: solo la parte rápida (el resto, 1c-ModoRDPresto.sh); 2.1: no lanza Remmina (lo hace 1d); 2.2: escritorio sin iconos (incluido el del instalador); 2.3: claves de Autorizados.txt también para el usuario del Live (ssh ubuntu@IP)
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -94,6 +98,35 @@ como_usuario() {
 log "Sesión gráfica: $([[ $HAY_SESION -eq 1 ]] && echo "sí (${WAYLAND_SOCK:-X11})" || echo 'no — se configura igual, sin lanzar Remmina')"
 
 # ═════════════════════════════════════════════════════════════════════════════
+# 0. Sin otras aplicaciones hasta que alguien se identifique
+# ═════════════════════════════════════════════════════════════════════════════
+# La extensión viene en la ISO (GNOME Shell solo ve las que existían al arrancar)
+# y actúa mientras exista el fichero. Si no se logra activar, se quita el fichero.
+FICHERO_BLOQUEO_MODORDP="${FICHERO_BLOQUEO_MODORDP:-/run/iac-modordp-bloqueo}"
+EXT_BLOQUEO="iac-bloqueo@iesmhp.local"
+activa_bloqueo() {
+    local i
+    ( umask 022; : > "$FICHERO_BLOQUEO_MODORDP" )
+    como_usuario gsettings set org.gnome.shell disable-extension-version-validation true 2>/dev/null || true
+    for i in 1 2 3 4 5 6 7 8; do
+        como_usuario gnome-extensions enable "$EXT_BLOQUEO" 2>/dev/null || true
+        sleep 1
+        if como_usuario env LC_ALL=C gnome-extensions info "$EXT_BLOQUEO" 2>/dev/null | grep -q 'State: ACTIVE'; then
+            return 0
+        fi
+    done
+    rm -f "$FICHERO_BLOQUEO_MODORDP"
+    return 1
+}
+if [[ $HAY_SESION -eq 1 ]]; then
+    if activa_bloqueo; then
+        log "Aplicaciones bloqueadas hasta que se identifique un usuario."
+    else
+        warn "No se pudo activar $EXT_BLOQUEO: se podrán abrir aplicaciones antes de identificarse."
+    fi
+fi
+
+# ═════════════════════════════════════════════════════════════════════════════
 # 1. Remmina
 # ═════════════════════════════════════════════════════════════════════════════
 if dpkg -s remmina remmina-plugin-rdp >/dev/null 2>&1; then
@@ -144,6 +177,9 @@ fi
 pon_clave "$PREF" remmina_pref rdp_keyboard_layout   "$RDP_TECLADO"
 pon_clave "$PREF" remmina_pref rdp_use_client_keymap 0
 pon_clave "$PREF" remmina_pref fullscreen_on_auto    true
+# Preferencias → Apariencia → «Tab grouping» = None: cada conexión en su propia
+# ventana (0 = por grupo, 1 = por protocolo, 3 = None en Remmina 1.4.43).
+pon_clave "$PREF" remmina_pref tab_mode              3
 # Sin diálogos de noticias/estadísticas en el primer arranque.
 pon_clave "$PREF" remmina_info periodic_news_permitted        false
 pon_clave "$PREF" remmina_info periodic_usage_stats_permitted false

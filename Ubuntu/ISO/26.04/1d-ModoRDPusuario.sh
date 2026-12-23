@@ -28,15 +28,28 @@
 #    5. (v1.2) Deja usuario y contraseña en FICHERO_CRED_MODORDP (/run, tmpfs,
 #       solo root, formato credentials= de mount.cifs) para que
 #       1e-ModoRDPcapturas.sh monte el NAS con ellas; 1e lo lee y lo borra.
+#    6. (v1.5) Cambia el nombre del equipo a «RDP-<usuario>».
+#    7. (v1.5) Si es PROFESOR (tipo «P» en DATOS_USUARIOS) lo indica, no deja
+#       credenciales (sin ellas 1e no captura) ni muestra el aviso de
+#       monitorización, y 1c no desinstala nada. El tipo va en
+#       FICHERO_SESION_MODORDP, que leen 1c y 1e.
+#    8. (v1.6) A un profesor le devuelve la administración que quitó 1b: sudo y
+#       polkit SIN contraseña para el usuario del Live. Para que nadie más lo
+#       aproveche, la pantalla se bloquea sola (BLOQUEO_PANTALLA_PROFESOR) y la
+#       contraseña del Live pasa a ser la suya del dominio. Si después se
+#       identifica un alumno, todo vuelve a como lo dejó 1b.
+#    9. (v1.6) Hasta validar a alguien no se puede abrir ninguna aplicación (lo
+#       activa 1b): al validar borra FICHERO_BLOQUEO_MODORDP.
 #
-#  Sin terminal → no pregunta: abre Remmina con la conexión genérica de 1b.
+#  Sin terminal → no pregunta: abre Remmina con la conexión genérica de 1b, que
+#  es entonces la única aplicación permitida.
 #  La contraseña NUNCA se escribe en el log ni pasa por la línea de comandos.
 #  Log: /var/log/IAC-IESMHP/Ubuntu/1d-ModoRDPusuario.sh.log
 #  Debe ejecutarse como root. Se puede relanzar a mano (sudo bash ...).
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.4-20261214"   # 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar; 1.2: credenciales para 1e (capturas); 1.3: aviso de monitorización antes de abrir Remmina; 1.4: el bind LDAP, en 1d-BindAD.py aparte
+VERSIONSCRIPT="1.6-20261223"   # 1.6: profesor con sudo sin contraseña, su contraseña del dominio en el Live y bloqueo de pantalla; libera las aplicaciones al validar; 1.5: equipo → RDP-<usuario>; profesor: sin capturas ni desinstalar; 1.1: se lanza al pulsar R, a la vez que el resto; abre Remmina; lista de equipos tras validar; 1.2: credenciales para 1e (capturas); 1.3: aviso de monitorización antes de abrir Remmina; 1.4: el bind LDAP, en 1d-BindAD.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -48,7 +61,11 @@ DCS_AD="${DCS_AD:-10.0.1.48 10.0.1.54}"
 FICHERO_USUARIOS_EQUIPOS="${FICHERO_USUARIOS_EQUIPOS:-${RAIZSCRIPTS}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py}"
 URL_USUARIOS_EQUIPOS="${URL_USUARIOS_EQUIPOS:-${GITRAW}/${DISTRO}/utilesUbuntuControl/homeAlumno/EnciendeAlumno.py}"
 FICHERO_CRED_MODORDP="${FICHERO_CRED_MODORDP:-/run/iac-modordp/credenciales}"
+FICHERO_SESION_MODORDP="${FICHERO_SESION_MODORDP:-/run/iac-modordp/sesion}"
 CAPTURAS_INTERVALO="${CAPTURAS_INTERVALO:-30}"
+FICHERO_BLOQUEO_MODORDP="${FICHERO_BLOQUEO_MODORDP:-/run/iac-modordp-bloqueo}"
+BLOQUEO_PANTALLA_PROFESOR="${BLOQUEO_PANTALLA_PROFESOR:-300}"
+FICHERO_PASS_LIVE="/root/IAC-ModoRDP-password-ubuntu.txt"   # el mismo que en 1b
 
 # Mismos datos RDP que 1b-ModoRDP.sh (credenciales de gnome-remote-desktop de
 # los equipos del aula; luego el alumno entra en GDM con su usuario).
@@ -106,6 +123,7 @@ remmina_conectado() {
 
 if [[ $HAY_TTY -eq 0 ]]; then
     warn "Sin terminal: no se pregunta el usuario; Remmina con la conexión genérica."
+    [[ -e "$FICHERO_BLOQUEO_MODORDP" ]] && echo "org.remmina.Remmina" > "$FICHERO_BLOQUEO_MODORDP"
     if [[ $HAY_SESION -eq 1 ]] && ! pgrep -u "$USUARIO_LIVE" -x remmina >/dev/null; then
         como_usuario setsid -f remmina </dev/null >/dev/null 2>&1 || warn "No se pudo lanzar Remmina."
     fi
@@ -141,13 +159,14 @@ carga_matriz() {
     _al_log "No se pudo obtener la lista de equipos ($FICHERO_USUARIOS_EQUIPOS ni $URL_USUARIOS_EQUIPOS)."
     return 1
 }
-# Filas activas (no comentadas) de un usuario → «EQUIPO|IP|usuario|Nombre real»,
+# Filas activas (no comentadas) de un usuario → «EQUIPO|IP|usuario|TIPO|Nombre real»
+# (TIPO: «P» profesor, «A» alumno; cualquier otra cosa cuenta como alumno),
 # sin repetir equipo. «usuario» tal y como está en la lista (SMRV08, vmuela).
 equipos_de() {
     awk -F'"' -v u="${1,,}" '
         /^[[:space:]]*\[[[:space:]]*"/ && tolower($2) == u && !visto[$4]++ {
             nombre = $10; gsub(/[[:space:]]+/, " ", nombre); sub(/ $/, "", nombre)
-            print $4 "|" $6 "|" $2 "|" nombre
+            print $4 "|" $6 "|" $2 "|" (toupper($12) == "P" ? "P" : "A") "|" nombre
         }' "$MATRIZ"
 }
 
@@ -274,20 +293,122 @@ while true; do
 done
 
 NOMBRE_REAL="${EQUIPOS[0]##*|}"
-IFS='|' read -r _ _ USUARIO _ <<<"${EQUIPOS[0]}"   # como en la lista (SMRV08)
+IFS='|' read -r _ _ USUARIO TIPO _ <<<"${EQUIPOS[0]}"   # como en la lista (SMRV08)
 
-# Credenciales para 1e-ModoRDPcapturas.sh (montar el NAS con este usuario).
-# printf es interno de bash: la contraseña no sale en `ps`. mv = 1e nunca lee
-# un fichero a medias.
-install -d -m 700 "$(dirname "$FICHERO_CRED_MODORDP")"
+# Quién usa el equipo, para 1c (desinstalar o no) y 1e (capturar o no). Va antes
+# que las credenciales. mv = nadie lee un fichero a medias.
+install -d -m 700 "$(dirname "$FICHERO_CRED_MODORDP")" "$(dirname "$FICHERO_SESION_MODORDP")"
 ( umask 077
-  printf 'username=%s\npassword=%s\n' "$USUARIO" "$PASS" > "${FICHERO_CRED_MODORDP}.tmp" \
-      && mv -f "${FICHERO_CRED_MODORDP}.tmp" "$FICHERO_CRED_MODORDP" )
+  printf 'usuario=%s\ntipo=%s\n' "$USUARIO" "$TIPO" > "${FICHERO_SESION_MODORDP}.tmp" \
+      && mv -f "${FICHERO_SESION_MODORDP}.tmp" "$FICHERO_SESION_MODORDP" )
+# Credenciales para 1e-ModoRDPcapturas.sh (montar el NAS con este usuario); de
+# un profesor no se guardan. printf es interno de bash: la contraseña no sale
+# en `ps`.
+PASS_PROFESOR_OK=0
+if [[ "$TIPO" == "P" ]]; then
+    rm -f "$FICHERO_CRED_MODORDP"
+    # La contraseña del Live pasa a ser la del profesor (para desbloquear la
+    # pantalla). Va por stdin y no se guarda: solo queda su hash en /etc/shadow.
+    if printf '%s:%s\n' "$USUARIO_LIVE" "$PASS" | chpasswd 2>>"$LOG1D"; then
+        PASS_PROFESOR_OK=1
+        rm -f "$FICHERO_PASS_LIVE"   # la aleatoria ya no vale
+    fi
+else
+    ( umask 077
+      printf 'username=%s\npassword=%s\n' "$USUARIO" "$PASS" > "${FICHERO_CRED_MODORDP}.tmp" \
+          && mv -f "${FICHERO_CRED_MODORDP}.tmp" "$FICHERO_CRED_MODORDP" )
+    _al_log "Credenciales de ${USUARIO} para las capturas en ${FICHERO_CRED_MODORDP}."
+fi
 PASS=""; unset PASS
-_al_log "Credenciales de ${USUARIO} para las capturas en ${FICHERO_CRED_MODORDP}."
+rm -f "$FICHERO_BLOQUEO_MODORDP"   # ya se pueden abrir aplicaciones
+
+# Nombre del equipo: RDP-<usuario>. Un hostname solo admite letras, números y
+# guiones (máx. 63). /etc/hosts primero, para que el nombre siempre resuelva.
+renombra_equipo() {
+    local nombre
+    nombre="$(printf 'RDP-%s' "$1" | tr -c 'A-Za-z0-9-' '-' | cut -c1-63)"
+    if grep -q '^127\.0\.1\.1[[:space:]]' /etc/hosts; then
+        sed -i "s/^127\.0\.1\.1[[:space:]].*/127.0.1.1 ${nombre}/" /etc/hosts
+    else
+        echo "127.0.1.1 ${nombre}" >> /etc/hosts
+    fi
+    hostnamectl set-hostname "$nombre" 2>>"$LOG1D" \
+        || { echo "$nombre" > /etc/hostname; hostname "$nombre" 2>>"$LOG1D"; }
+    if [[ "$(uname -n)" == "$nombre" ]]; then
+        log "Nombre del equipo: ${nombre}"
+    else
+        warn "No se pudo cambiar el nombre del equipo a ${nombre} (sigue siendo $(uname -n))."
+    fi
+}
+
+# Administración sin contraseña para el profesor. Son dos ficheros propios que se
+# ponen o se quitan: el bloqueo de 1b (00-iac-modordp.rules) no se toca, y la
+# regla del profesor se evalúa antes por orden alfabético. En sudoers va el
+# usuario y no el grupo sudo, para que valga en la sesión ya abierta.
+SUDOERS_PROFESOR="/etc/sudoers.d/iac-modordp-profesor"
+POLKIT_PROFESOR="/etc/polkit-1/rules.d/00-iac-00-profesor.rules"
+da_administracion() {
+    local tmp
+    tmp="$(mktemp)" || return 1
+    echo "${USUARIO_LIVE} ALL=(ALL:ALL) NOPASSWD: ALL" > "$tmp"
+    if ! visudo -cf "$tmp" >>"$LOG1D" 2>&1 \
+        || ! install -m 440 -o root -g root "$tmp" "$SUDOERS_PROFESOR" 2>>"$LOG1D"; then
+        rm -f "$tmp"; return 1
+    fi
+    rm -f "$tmp"
+    mkdir -p "$(dirname "$POLKIT_PROFESOR")"
+    cat > "$POLKIT_PROFESOR" <<EOF
+// IAC-IESMHP — modo RDP: hay un PROFESOR identificado (lo pone y quita 1d).
+polkit.addRule(function(action, subject) {
+    if (subject.user == "${USUARIO_LIVE}") return polkit.Result.YES;
+});
+EOF
+    systemctl try-reload-or-restart polkit.service 2>/dev/null || true
+}
+# $1 = segundos sin uso para bloquear la pantalla; 0 = nunca (como en 1b).
+bloqueo_pantalla() {
+    [[ $HAY_SESION -eq 1 ]] || return 1
+    local activo=true
+    [[ "$1" -gt 0 ]] || activo=false
+    como_usuario gsettings set org.gnome.desktop.screensaver lock-delay 0 2>>"$LOG1D"
+    como_usuario gsettings set org.gnome.desktop.session idle-delay "$1" 2>>"$LOG1D" \
+        && como_usuario gsettings set org.gnome.desktop.screensaver lock-enabled "$activo" 2>>"$LOG1D" \
+        && como_usuario gsettings set org.gnome.desktop.lockdown disable-lock-screen \
+               "$([[ $activo == true ]] && echo false || echo true)" 2>>"$LOG1D"
+}
+quita_administracion() {
+    [[ -e "$SUDOERS_PROFESOR" || -e "$POLKIT_PROFESOR" ]] || return 0
+    local pass
+    rm -f "$SUDOERS_PROFESOR" "$POLKIT_PROFESOR"
+    systemctl try-reload-or-restart polkit.service 2>/dev/null || true
+    # Contraseña otra vez aleatoria y pantalla sin bloqueo, como los deja 1b.
+    pass="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-16)"
+    printf '%s:%s\n' "$USUARIO_LIVE" "$pass" | chpasswd 2>>"$LOG1D"
+    ( umask 077; printf '%s:%s\n' "$USUARIO_LIVE" "$pass" > "$FICHERO_PASS_LIVE" )
+    bloqueo_pantalla 0
+    _al_log "Retirada la administración que tenía el profesor anterior."
+}
+
 cabecera
 di ""
 log "Usuario ${USUARIO} (${NOMBRE_REAL}) validado en ${DOMINIO_AD}."
+if [[ "$TIPO" == "P" ]]; then
+    log "Eres PROFESOR: no se desinstala ningún programa ni se toman capturas de pantalla."
+    if da_administracion; then
+        log "Puedes administrar el equipo: sudo no pide contraseña."
+    else
+        warn "No se pudo activar sudo sin contraseña (ver ${LOG1D})."
+    fi
+    # Sin su contraseña puesta no se bloquea: no habría forma de desbloquear.
+    if [[ $PASS_PROFESOR_OK -eq 1 ]] && bloqueo_pantalla "$BLOQUEO_PANTALLA_PROFESOR"; then
+        log "La pantalla se bloquea tras $((BLOQUEO_PANTALLA_PROFESOR / 60)) min sin uso (o con Super+L). Se desbloquea con tu contraseña del dominio."
+    else
+        warn "No se pudo activar el bloqueo de pantalla: apaga el equipo al terminar."
+    fi
+else
+    quita_administracion
+fi
+renombra_equipo "$USUARIO"
 for e in "${EQUIPOS[@]}"; do
     IFS='|' read -r eq ip _ <<<"$e"
     log "  Equipo asignado: ${eq} (${ip})"
@@ -373,7 +494,7 @@ avisa_monitorizacion() {
 }
 
 if [[ $HAY_SESION -eq 1 ]]; then
-    avisa_monitorizacion
+    [[ "$TIPO" == "P" ]] || avisa_monitorizacion
     if ! remmina_conectado; then
         pkill -u "$USUARIO_LIVE" -x remmina 2>/dev/null && sleep 1
     fi

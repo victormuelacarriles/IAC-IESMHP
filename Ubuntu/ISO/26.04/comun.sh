@@ -80,6 +80,12 @@ NAS_IP_RESPALDO="10.0.1.100"
 NAS_RUTA_CAPTURAS="PruebaRapidosX3/Actividad/Capturas"   # \\NAS\PruebaRapidosX3\Actividad\Capturas
 CAPTURAS_INTERVALO=30         # segundos entre capturas (solo con una conexión de Remmina abierta)
 FICHERO_CRED_MODORDP="/run/iac-modordp/credenciales"     # 1d lo escribe, 1e lo lee y lo borra
+FICHERO_SESION_MODORDP="/run/iac-modordp/sesion"         # 1d escribe usuario= y tipo= (P/A); lo leen 1c y 1e
+# Mientras exista, la extensión iac-bloqueo@iesmhp.local cierra toda aplicación que
+# no sea el terminal. Lo crea 1b y lo borra 1d. La extensión repite esta ruta.
+FICHERO_BLOQUEO_MODORDP="/run/iac-modordp-bloqueo"
+BLOQUEO_PANTALLA_PROFESOR=300 # segundos sin uso para bloquear la pantalla (solo profesores)
+PREFIJO_CAPTURAS="ModoRdp"    # fijo: captura hecha desde un terminal tonto (modo RDP)
 
 # ── Redes y proxy por aula ───────────────────────────────────────────────────
 # Tercer octeto que identifica cada aula y proxy apt correspondiente. Se

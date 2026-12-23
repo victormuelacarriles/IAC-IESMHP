@@ -10,6 +10,8 @@ en el `home` del usuario **`alumno`** de la VM de control. Contexto general en
    contraseña y su `.bashrc` lanza el script con `exec` (al terminar, se cierra la sesión).
 2. Pide el **usuario de dominio** y lo busca en la matriz `DATOS_USUARIOS`
    (`[usuario, equipo, IP, MAC, nombre real, tipo]`, tipo `A` alumno / `P` profesor).
+   El modo RDP del Live (`1d-ModoRDPusuario.sh`) lee esta misma matriz del repo: a los
+   `P` no les desinstala programas ni les toma capturas.
 3. Pide la contraseña (`getpass`) y la valida contra el **AD** por LDAP
    (`ldap3`, bind simple `usuario@iesmhp.local` contra `10.0.1.48`; NTLM se
    descartó porque fallaba en SMRD).

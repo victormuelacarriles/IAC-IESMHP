@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-VERSIONSCRIPT="1.8-20261214"       #Versión del script (1.8: embebe la extensión GNOME iac-captura (captura sin destello); 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
+VERSIONSCRIPT="1.9-20261223"       #Versión del script (1.9: embebe 1e-ConvierteWebp.py y la extensión GNOME iac-bloqueo; 1.8: embebe la extensión GNOME iac-captura (captura sin destello); 1.7: ISO híbrida BIOS+UEFI (en BIOS solo modo RDP, lo decide 0b); 1.1: actualiza paquetes del squashfs; 1.2: embebe 1b-ModoRDP.sh; 1.3: embebe 1c y el wrapper ya no hace apt antes de 0b; 1.4: embebe 1d; 1.5: embebe 1e; 1.6: embebe 1d-BindAD.py/1e-CapturaPortal.py + macs.csv, y pre-instala git en la ISO)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARÁMETROS Y VARIABLES
@@ -37,6 +37,8 @@ RDP_USUARIO_SCRIPT="${SCRIPT_DIR}/1d-ModoRDPusuario.sh"
 RDP_CAPTURAS_SCRIPT="${SCRIPT_DIR}/1e-ModoRDPcapturas.sh"
 RDP_BIND_PY="${SCRIPT_DIR}/1d-BindAD.py"            # bind LDAP de 1d (código aparte)
 RDP_CAPTURAS_PY="${SCRIPT_DIR}/1e-CapturaPortal.py" # captura por el portal de 1e (código aparte)
+RDP_EXT_BLOQUEO="${SCRIPT_DIR}/iac-bloqueo@iesmhp.local" # extensión GNOME Shell: sin aplicaciones hasta identificarse (1b)
+RDP_WEBP_PY="${SCRIPT_DIR}/1e-ConvierteWebp.py"     # PNG → WebP de 1e (código aparte)
 RDP_EXT_CAPTURA="${SCRIPT_DIR}/iac-captura@iesmhp.local" # extensión GNOME Shell: captura sin destello (1e)
 COMUN_SH="${SCRIPT_DIR}/comun.sh"
 AUTORIZADOS_TXT="$(cd "${SCRIPT_DIR}/../../.." && pwd)/Autorizados.txt"
@@ -364,6 +366,7 @@ customize_squashfs() {
     install -m 755 "${RDP_CAPTURAS_SCRIPT}" "${SQUASHFS_DIR}/iac-iesmhp/1e-ModoRDPcapturas.sh"
     install -m 644 "${RDP_BIND_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1d-BindAD.py"
     install -m 644 "${RDP_CAPTURAS_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-CapturaPortal.py"
+    install -m 644 "${RDP_WEBP_PY}" "${SQUASHFS_DIR}/iac-iesmhp/1e-ConvierteWebp.py"
     # Extensión de captura sin destello: en el sistema del Live (para que esté ya
     # en disco y 1e solo tenga que habilitarla) y en /iac-iesmhp/ (respaldo).
     if [[ -d "${RDP_EXT_CAPTURA}" ]]; then
@@ -378,6 +381,13 @@ customize_squashfs() {
     else
         warn "  Sin ${RDP_EXT_CAPTURA}: el modo RDP capturará por el portal (con destello)."
     fi
+    # Extensión que bloquea las aplicaciones hasta identificarse: solo en el
+    # sistema del Live, porque GNOME Shell no carga las que se añaden después.
+    [[ -f "${RDP_EXT_BLOQUEO}/extension.js" ]] || err "No se encuentra la extensión del modo RDP: ${RDP_EXT_BLOQUEO}"
+    EXT_DST_SYS="${SQUASHFS_DIR}/usr/share/gnome-shell/extensions/iac-bloqueo@iesmhp.local"
+    install -d -m 755 "${EXT_DST_SYS}"
+    install -m 644 "${RDP_EXT_BLOQUEO}/metadata.json" "${RDP_EXT_BLOQUEO}/extension.js" "${EXT_DST_SYS}/"
+    log "  Extensión de bloqueo de aplicaciones embebida."
     install -m 644 "${COMUN_SH}"   "${SQUASHFS_DIR}/iac-iesmhp/comun.sh"
     if [[ -f "${AUTORIZADOS_TXT}" ]]; then
         install -m 644 "${AUTORIZADOS_TXT}" "${SQUASHFS_DIR}/iac-iesmhp/Autorizados.txt"

@@ -11,7 +11,10 @@
 #  Pasos:
 #    1. Instala y arranca openssh-server: mantenimiento por `ssh root@IP` con
 #       las claves de Autorizados.txt (las puso 1b en /root/.ssh/authorized_keys).
-#    2. Desinstala LibreOffice y los navegadores (deb y snap).
+#    2. (v1.3) Espera a que 1d identifique al usuario. Si es PROFESOR (tipo «P»
+#       en EnciendeAlumno.py), o si nadie llega a identificarse, no desinstala
+#       nada y termina.
+#    3. Desinstala LibreOffice y los navegadores (deb y snap).
 #    (v1.2) Ya no lanza 1d-ModoRDPusuario.sh ni hace `apt-get autoremove`:
 #    ahora corre mientras el alumno usa Remmina, y autoremove podría llevarse
 #    Remmina o parte de la sesión (sobran tras quitar los metapaquetes).
@@ -22,11 +25,13 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.2-20261214"   # 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
+VERSIONSCRIPT="1.3-20261223"   # 1.3: no desinstala nada hasta que 1d identifica al usuario, ni si es profesor; 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$_DIR/comun.sh"
+# Valor por defecto por si se carga un comun.sh antiguo (copia de la ISO).
+FICHERO_SESION_MODORDP="${FICHERO_SESION_MODORDP:-/run/iac-modordp/sesion}"
 
 LOG1C="${RAIZLOG}/1c-ModoRDPresto.sh.log"
 mkdir -p "$RAIZLOG"
@@ -64,7 +69,44 @@ if dpkg -s openssh-server >/dev/null 2>&1; then
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 2. Desinstalar LibreOffice y navegadores
+# 2. ¿Quién usa el equipo? A un profesor no se le desinstala nada
+# ═════════════════════════════════════════════════════════════════════════════
+# 1d escribe FICHERO_SESION_MODORDP al validar al usuario. Se espera solo
+# mientras 1d siga vivo: si termina sin identificar a nadie (sin terminal o
+# terminal cerrado) no se desinstala nada; las aplicaciones siguen bloqueadas.
+# El SSH ya está activo (paso 1), así que esperar no deja el equipo sin acceso.
+espera_sesion() {
+    local sin_1d=0
+    while [[ ! -s "$FICHERO_SESION_MODORDP" ]]; do
+        if pgrep -f '1d-ModoRDPusuario\.sh' >/dev/null; then
+            sin_1d=0
+        elif (( ++sin_1d >= 3 )); then
+            return 1
+        fi
+        sleep 2
+    done
+}
+log "Esperando a saber quién usa el equipo antes de desinstalar..."
+if espera_sesion; then
+    USUARIO_SESION="$(sed -n 's/^usuario=//p' "$FICHERO_SESION_MODORDP" | head -n1)"
+    if grep -qx 'tipo=P' "$FICHERO_SESION_MODORDP"; then
+        log "${USUARIO_SESION} es PROFESOR: no se desinstala nada."
+        log "=== 1c-ModoRDPresto.sh finalizado: $(date) ==="
+        exit 0
+    fi
+    log "Usuario ${USUARIO_SESION}: alumno."
+elif [[ -f /iac-iesmhp/1d-ModoRDPusuario.sh ]] \
+        && ! grep -q FICHERO_SESION_MODORDP /iac-iesmhp/1d-ModoRDPusuario.sh; then
+    # ISO anterior a 1d v1.5: identifica al usuario, pero no lo deja escrito.
+    warn "ISO antigua: no se sabe si es profesor o alumno. Se desinstala como antes."
+else
+    warn "1d ha terminado sin identificar a nadie: no se desinstala nada."
+    log "=== 1c-ModoRDPresto.sh finalizado: $(date) ==="
+    exit 0
+fi
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 3. Desinstalar LibreOffice y navegadores
 # ═════════════════════════════════════════════════════════════════════════════
 log "Desinstalando LibreOffice y navegadores..."
 PATRONES_PAQ='^(libreoffice.*|firefox.*|chromium.*|google-chrome.*|microsoft-edge.*|brave-browser.*|epiphany-browser|falkon|konqueror|midori|opera.*|vivaldi.*)$'

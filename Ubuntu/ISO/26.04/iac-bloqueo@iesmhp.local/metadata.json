@@ -1,0 +1,7 @@
+{
+  "uuid": "iac-bloqueo@iesmhp.local",
+  "name": "IAC-IESMHP bloqueo de aplicaciones",
+  "description": "Uso interno del IES Miguel Herrero (modo RDP). Mientras exista /run/iac-modordp-bloqueo (nadie se ha identificado todavia) cierra cualquier ventana que no sea el terminal donde se pregunta el usuario.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51", "52"],
+  "session-modes": ["user", "ubuntu"]
+}

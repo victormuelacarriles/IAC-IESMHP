@@ -26,10 +26,15 @@
 #       10.0.32.253; 10.0.72.x → 10.0.72.253) o, si no responde por SMB (445),
 #       NAS_IP_RESPALDO (10.0.1.100).
 #    5. Monta //NAS/PruebaRapidosX3/Actividad/Capturas con ese usuario del
-#       dominio (solo root) y crea la subcarpeta <usuario>.
+#       dominio (solo root).
 #    6. Cada CAPTURAS_INTERVALO s, SI Remmina tiene una conexión RDP abierta,
-#       captura la pantalla completa y la sube como
-#       <usuario>/AAAA-MM-DD_HH-MM-SS_<IP del equipo>.png.
+#       captura la pantalla completa, la pasa a WebP (1e-ConvierteWebp.py) y la
+#       sube como (IP2 = dos últimos octetos de la IP de ESTE equipo, el
+#       terminal desde el que se conecta el alumno; no la del equipo remoto):
+#         <usuario>/ModoRdp-<IP2>/<aaaammdd>/ModoRdp-<usuario>-<IP2>-<aaaammdd>-<hhmmss>.webp
+#
+#  Profesores (tipo «P» en EnciendeAlumno.py): 1d lo anota en
+#  FICHERO_SESION_MODORDP y no deja credenciales; no se captura nada.
 #
 #  Headless: nunca pregunta nada. Si el NAS o el montaje fallan, reintenta cada
 #  minuto; si se pierde el montaje, lo rehace. Corre hasta que se apaga el
@@ -38,7 +43,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.3-20261214"   # 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.4-20261223"   # 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -52,6 +57,8 @@ NAS_IP_RESPALDO="${NAS_IP_RESPALDO:-10.0.1.100}"
 NAS_RUTA_CAPTURAS="${NAS_RUTA_CAPTURAS:-PruebaRapidosX3/Actividad/Capturas}"
 CAPTURAS_INTERVALO="${CAPTURAS_INTERVALO:-30}"
 FICHERO_CRED_MODORDP="${FICHERO_CRED_MODORDP:-/run/iac-modordp/credenciales}"
+FICHERO_SESION_MODORDP="${FICHERO_SESION_MODORDP:-/run/iac-modordp/sesion}"
+PREFIJO_CAPTURAS="${PREFIJO_CAPTURAS:-ModoRdp}"
 
 DIR_RUN="$(dirname "$FICHERO_CRED_MODORDP")"   # /run/iac-modordp (700, root)
 PUNTO="${DIR_RUN}/nas"                          # punto de montaje del NAS
@@ -142,6 +149,7 @@ EXT_SRC="$_DIR/$EXT_UUID"
 [[ -d "$EXT_SRC" ]] || EXT_SRC="/iac-iesmhp/$EXT_UUID"
 EXT_USER_DIR="$(getent passwd "$USUARIO_LIVE" | cut -d: -f6)/.local/share/gnome-shell/extensions/$EXT_UUID"
 
+AVISO_PORTAL=0   # 1 = ya se avisó de que se captura por el portal
 EXT_LISTA=0   # 1 = la extensión está exportada y lista
 asegura_extension() {
     [[ $EXT_LISTA -eq 1 ]] && return 0
@@ -219,8 +227,19 @@ lee_credenciales() {
     log "Credenciales recibidas de 1d: usuario ${CRED_USUARIO}."
     return 0
 }
+# ¿El usuario identificado en 1d es profesor? (entonces no se captura nada)
+es_profesor() { grep -qx 'tipo=P' "$FICHERO_SESION_MODORDP" 2>/dev/null; }
+AVISO_PROFESOR=0
+avisa_profesor() {
+    [[ $AVISO_PROFESOR -eq 1 ]] && return 0
+    AVISO_PROFESOR=1
+    log "El usuario identificado es PROFESOR: no se toman capturas."
+}
 log "Esperando a que 1d valide a un usuario..."
-until lee_credenciales; do sleep 2; done
+until lee_credenciales; do
+    es_profesor && avisa_profesor
+    sleep 2
+done
 
 # ═════════════════════════════════════════════════════════════════════════════
 # 4. NAS: .253 de la red del equipo, o el de respaldo
@@ -255,8 +274,8 @@ monta_nas() {
                 2>>"$LOG1E"; then
             rm -f "$cred"
             log "NAS montado: ${base} (dominio '${dom:-—}')."
-            DIR_CAPTURAS="${PUNTO}/${resto}/${CRED_USUARIO}"
-            mkdir -p "$DIR_CAPTURAS" 2>>"$LOG1E" \
+            DIR_USUARIO="${PUNTO}/${resto}/${CRED_USUARIO}"
+            mkdir -p "$DIR_USUARIO" 2>>"$LOG1E" \
                 || { warn "No se pudo crear ${resto}/${CRED_USUARIO} en el NAS."; umount -l "$PUNTO" 2>/dev/null; return 1; }
             log "Subcarpeta de capturas: ${resto}/${CRED_USUARIO}"
             return 0
@@ -274,10 +293,56 @@ remmina_conectado() {
     ss -Htnp state established '( dport = :3389 )' 2>/dev/null | grep -q '"remmina"'
 }
 
-DIR_CAPTURAS=""
+# Conversión a WebP: código aparte (misma carpeta, o la copia de la ISO).
+PY_WEBP_FILE="$_DIR/1e-ConvierteWebp.py"
+[[ -f "$PY_WEBP_FILE" ]] || PY_WEBP_FILE="/iac-iesmhp/1e-ConvierteWebp.py"
+
+# Dos últimos octetos de la IP de este equipo (10.0.33.45 → 33.45).
+ip_corta() {
+    local ip
+    ip="$(ip_local)"
+    [[ -n "$ip" ]] || ip="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -n1)"
+    if [[ -n "$ip" ]]; then echo "${ip#*.*.}"; else echo "sinIP"; fi
+}
+
+# Captura, convierte a WebP y copia al NAS. La captura se prepara en local
+# (/run, solo root) y al NAS llega ya terminada. Si la conversión fallase se
+# sube el PNG original: mejor una captura grande que ninguna.
+AVISO_WEBP=0
+guarda_captura() {
+    local local_png="${DIR_RUN}/captura.png" local_webp="${DIR_RUN}/captura.webp"
+    local origen ext ip2 fecha dir destino
+    rm -f "$local_png" "$local_webp"
+    captura_en "$local_png" || { warn "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."; return 1; }
+    fecha="$(date '+%Y%m%d-%H%M%S')"
+    if nice python3 -I "$PY_WEBP_FILE" "$local_png" "$local_webp" >/dev/null 2>>"$LOG1E" && [[ -s "$local_webp" ]]; then
+        origen="$local_webp"; ext=webp
+    else
+        [[ $AVISO_WEBP -eq 1 ]] || { AVISO_WEBP=1; warn "No se pudo convertir a WebP: se guarda en PNG."; }
+        origen="$local_png"; ext=png
+    fi
+    ip2="$(ip_corta)"
+    dir="${DIR_USUARIO}/${PREFIJO_CAPTURAS}-${ip2}/${fecha%-*}"
+    destino="${dir}/${PREFIJO_CAPTURAS}-${CRED_USUARIO}-${ip2}-${fecha}.${ext}"
+    if mkdir -p "$dir" 2>>"$LOG1E" && cp "$origen" "$destino" 2>>"$LOG1E"; then
+        log "Captura guardada: ${destino#"${DIR_USUARIO}/"} ($(( $(stat -c %s "$origen") / 1024 )) KB)"
+    else
+        warn "No se pudo guardar la captura en el NAS (${destino})."
+    fi
+    rm -f "$local_png" "$local_webp"
+}
+
+DIR_USUARIO=""
 NAS=""
 log "Entrando en el bucle de capturas (cada ${CAPTURAS_INTERVALO}s con examen abierto)."
 while true; do
+    # Si después se identifica un profesor, dejar de capturar y soltar el NAS.
+    if es_profesor; then
+        avisa_profesor
+        if montado; then umount -l "$PUNTO" 2>/dev/null || true; NAS=""; fi
+        sleep 5; continue
+    fi
+    AVISO_PROFESOR=0
     # Si 1d validó a otro usuario, cambiar de credenciales y remontar.
     if lee_credenciales; then
         montado && umount -l "$PUNTO" 2>/dev/null || true
@@ -292,12 +357,7 @@ while true; do
         fi
     fi
     if remmina_conectado; then
-        destino="${DIR_CAPTURAS}/$(date '+%Y-%m-%d_%H-%M-%S')_$(ip_local).png"
-        if captura_en "$destino"; then
-            log "Captura guardada: $(basename "$destino")"
-        else
-            warn "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."
-        fi
+        guarda_captura || true
     fi
     sleep "$CAPTURAS_INTERVALO"
 done
