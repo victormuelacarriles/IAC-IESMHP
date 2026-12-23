@@ -38,12 +38,13 @@
 #
 #  Headless: nunca pregunta nada. Si el NAS o el montaje fallan, reintenta cada
 #  minuto; si se pierde el montaje, lo rehace. Corre hasta que se apaga el
-#  equipo. Sin salida en pantalla; todo al log.
+#  equipo. Todo al log; lo principal (NAS, sin conexión, cada captura) también en
+#  el terminal del modo RDP, para que el alumno vea si se está grabando.
 #  Log: /var/log/IAC-IESMHP/Ubuntu/1e-ModoRDPcapturas.sh.log. Como root.
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.4-20261223"   # 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.5-20261223"   # 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -68,6 +69,17 @@ mkdir -p "$RAIZLOG"
 exec >>"$LOG1E" 2>&1 </dev/null
 log()  { echo "$(date '+%F %T') [+] $*"; }
 warn() { echo "$(date '+%F %T') [!] $*"; }
+
+# Terminal del modo RDP: el del wrapper de la ISO. El de 0b no vale, porque
+# desaparece cuando 0b termina. Se busca al arrancar: después el wrapper se
+# convierte en un bash normal y ya no se le reconoce.
+TERMINAL_RDP="$(ps -eo tty=,args= | awk '$1 ~ /^pts/ && /bash [^ ]*iac-iesmhp-run\.sh/ {print "/dev/" $1; exit}')"
+_al_terminal() {
+    [[ -n "$TERMINAL_RDP" && -c "$TERMINAL_RDP" ]] || return 0   # sin terminal, o cerrado
+    { timeout 2 printf '\r%s [capturas] %s\r\n' "$(date '+%T')" "$*" > "$TERMINAL_RDP"; } 2>/dev/null || true
+}
+log_t()  { log "$*";  _al_terminal "$*"; }
+warn_t() { warn "$*"; _al_terminal "AVISO: $*"; }
 
 [[ $EUID -eq 0 ]] || { warn "Hay que ejecutarlo como root."; exit 1; }
 install -d -m 700 "$DIR_RUN" "$PUNTO"
@@ -273,16 +285,16 @@ monta_nas() {
                 -o "credentials=${cred},${dom:+domain=${dom},}uid=0,gid=0,file_mode=0600,dir_mode=0700,vers=3.0,nobrl" \
                 2>>"$LOG1E"; then
             rm -f "$cred"
-            log "NAS montado: ${base} (dominio '${dom:-—}')."
+            log_t "NAS montado: ${base} (dominio '${dom:-—}')."
             DIR_USUARIO="${PUNTO}/${resto}/${CRED_USUARIO}"
             mkdir -p "$DIR_USUARIO" 2>>"$LOG1E" \
-                || { warn "No se pudo crear ${resto}/${CRED_USUARIO} en el NAS."; umount -l "$PUNTO" 2>/dev/null; return 1; }
+                || { warn_t "No se pudo crear ${resto}/${CRED_USUARIO} en el NAS."; umount -l "$PUNTO" 2>/dev/null; return 1; }
             log "Subcarpeta de capturas: ${resto}/${CRED_USUARIO}"
             return 0
         fi
     done
     rm -f "$cred"
-    warn "No se pudo montar ${base} con el usuario ${CRED_USUARIO}."
+    warn_t "No se pudo montar ${base} con el usuario ${CRED_USUARIO}."
     return 1
 }
 
@@ -313,7 +325,7 @@ guarda_captura() {
     local local_png="${DIR_RUN}/captura.png" local_webp="${DIR_RUN}/captura.webp"
     local origen ext ip2 fecha dir destino
     rm -f "$local_png" "$local_webp"
-    captura_en "$local_png" || { warn "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."; return 1; }
+    captura_en "$local_png" || { warn_t "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."; return 1; }
     fecha="$(date '+%Y%m%d-%H%M%S')"
     if nice python3 -I "$PY_WEBP_FILE" "$local_png" "$local_webp" >/dev/null 2>>"$LOG1E" && [[ -s "$local_webp" ]]; then
         origen="$local_webp"; ext=webp
@@ -325,15 +337,16 @@ guarda_captura() {
     dir="${DIR_USUARIO}/${PREFIJO_CAPTURAS}-${ip2}/${fecha%-*}"
     destino="${dir}/${PREFIJO_CAPTURAS}-${CRED_USUARIO}-${ip2}-${fecha}.${ext}"
     if mkdir -p "$dir" 2>>"$LOG1E" && cp "$origen" "$destino" 2>>"$LOG1E"; then
-        log "Captura guardada: ${destino#"${DIR_USUARIO}/"} ($(( $(stat -c %s "$origen") / 1024 )) KB)"
+        log_t "Captura guardada: ${destino#"${DIR_USUARIO}/"} ($(( $(stat -c %s "$origen") / 1024 )) KB)"
     else
-        warn "No se pudo guardar la captura en el NAS (${destino})."
+        warn_t "No se pudo guardar la captura en el NAS (${destino})."
     fi
     rm -f "$local_png" "$local_webp"
 }
 
 DIR_USUARIO=""
 NAS=""
+CONECTADO=-1   # -1 = aún no se sabe (el aviso de «sin conexión» sale una vez por corte)
 log "Entrando en el bucle de capturas (cada ${CAPTURAS_INTERVALO}s con examen abierto)."
 while true; do
     # Si después se identifica un profesor, dejar de capturar y soltar el NAS.
@@ -352,12 +365,16 @@ while true; do
         if NAS="$(busca_nas)"; then
             monta_nas "$NAS" || { NAS=""; sleep 60; continue; }
         else
-            warn "No se encuentra el NAS (.${NAS_OCTETO} ni ${NAS_IP_RESPALDO}). Reintento en 60 s."
+            warn_t "No se encuentra el NAS (.${NAS_OCTETO} ni ${NAS_IP_RESPALDO}). Reintento en 60 s."
             sleep 60; continue
         fi
     fi
     if remmina_conectado; then
+        CONECTADO=1
         guarda_captura || true
+    elif [[ $CONECTADO -ne 0 ]]; then
+        CONECTADO=0
+        warn_t "Remmina no está conectado a ningún equipo: no se toman capturas hasta que conecte."
     fi
     sleep "$CAPTURAS_INTERVALO"
 done

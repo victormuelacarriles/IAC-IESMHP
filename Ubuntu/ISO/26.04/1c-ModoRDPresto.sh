@@ -25,7 +25,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.3-20261223"   # 1.3: no desinstala nada hasta que 1d identifica al usuario, ni si es profesor; 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
+VERSIONSCRIPT="1.4-20261223"   # 1.4: con un profesor reactiva snapd, para que funcione Firefox; 1.3: no desinstala nada hasta que 1d identifica al usuario, ni si es profesor; 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -86,11 +86,36 @@ espera_sesion() {
         sleep 2
     done
 }
+USUARIO_LIVE="${SUDO_USER:-ubuntu}"
+[[ "$USUARIO_LIVE" == "root" ]] && USUARIO_LIVE="ubuntu"
+# Al terminal del modo RDP (y al log): la salida normal de 1c solo va al log.
+avisa_terminal() {
+    log "$*"
+    { printf '%b\n' "${GREEN}[rdp-resto][+]${NC} $*" > /dev/tty; } 2>/dev/null || true
+}
+# Firefox es un snap y 0a-CreaISO.sh enmascara snapd para que el Live arranque
+# rápido: sin él, Firefox se queda esperando y no abre. Se reactiva solo con un
+# profesor. El instalador de Ubuntu espera a snapd desde el arranque (servicio de
+# usuario ubuntu-desktop-installer) y se abriría solo: antes se para y se anula.
+activa_snapd() {
+    log "Reactivando snapd (Firefox)..."
+    systemctl --global mask ubuntu-desktop-installer.service 2>&1
+    timeout 20 systemctl --user -M "${USUARIO_LIVE}@" stop ubuntu-desktop-installer.service 2>&1
+    systemctl unmask snapd.service snapd.socket snapd.seeded.service 2>&1
+    systemctl start snapd.socket snapd.service 2>&1
+    if timeout 300 snap wait system seed.loaded; then
+        timeout 60 snap stop --disable ubuntu-desktop-bootstrap 2>&1 || true
+        avisa_terminal "Firefox ya se puede abrir."
+    else
+        avisa_terminal "Firefox no estará disponible: snapd no ha arrancado (ver ${LOG1C})."
+    fi
+}
 log "Esperando a saber quién usa el equipo antes de desinstalar..."
 if espera_sesion; then
     USUARIO_SESION="$(sed -n 's/^usuario=//p' "$FICHERO_SESION_MODORDP" | head -n1)"
     if grep -qx 'tipo=P' "$FICHERO_SESION_MODORDP"; then
         log "${USUARIO_SESION} es PROFESOR: no se desinstala nada."
+        activa_snapd
         log "=== 1c-ModoRDPresto.sh finalizado: $(date) ==="
         exit 0
     fi

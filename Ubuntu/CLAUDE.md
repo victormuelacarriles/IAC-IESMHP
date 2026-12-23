@@ -186,13 +186,16 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   (v2.2, 2026-12-14): borra todo lo de `~/Desktop` (incluido el icono «Instalar
   Ubuntu») y oculta los iconos automáticos de la extensión DING (`show-home`,
   `show-trash`, `show-network-volumes`, `show-volumes`). Sin bloqueo de pantalla.
-- **1c (v1.3) = resto, lento, por detrás**: instala/arranca `openssh-server`
+- **1c (v1.4) = resto, lento, por detrás**: instala/arranca `openssh-server`
   (`ssh root@IP` con clave), **espera a que 1d identifique al usuario** (v1.3) y,
   si no es profesor, purga LibreOffice y navegadores. Solo espera mientras 1d
   siga vivo; si 1d termina sin identificar a nadie, **no desinstala nada**
   (excepción: ISO con un 1d anterior a v1.5, que no anota el tipo). **Sin
   `apt-get autoremove`** (v1.2): corre mientras el alumno usa Remmina y, tras
   quitar los metapaquetes del escritorio, podría llevarse Remmina o la sesión.
+  **Con un profesor reactiva snapd** (v1.4): la ISO lo trae enmascarado y Firefox, que
+  es un snap, no abre sin él. Antes anula `ubuntu-desktop-installer.service` (servicio de
+  usuario que espera a snapd y abriría el instalador). Avisa en el terminal al acabar.
   Ningún fallo es fatal.
 - **1d (v1.6, 2026-12-23) = usuario del dominio → su equipo** (el bind LDAP está
   en el fichero aparte `1d-BindAD.py`, misma carpeta o `/iac-iesmhp/`): pregunta por
@@ -234,7 +237,7 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `/etc/polkit-1/rules.d/00-iac-00-profesor.rules` (se evalúa antes que la de
   bloqueo de 1b, que no se toca). Si después se identifica un alumno, 1d borra
   los dos, pone otra contraseña aleatoria y quita el bloqueo de pantalla.
-- **1e (v1.4, 2026-12-23) = registro de actividad del examen en el NAS** (la
+- **1e (v1.5, 2026-12-23) = registro de actividad del examen en el NAS** (la
   captura sin destello la hace la **extensión GNOME Shell**
   `iac-captura@iesmhp.local` y la del portal, de respaldo, `1e-CapturaPortal.py`;
   ambas en la misma carpeta o `/iac-iesmhp/`):
@@ -273,7 +276,10 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `ModoRdp` es fijo (`PREFIJO_CAPTURAS`) e `IP2` son los dos últimos octetos de la
   IP del **terminal de origen** (p. ej. `33.45`), no la del equipo remoto: con
   varias pantallas podría haber varios. Headless: si el
-  NAS o el montaje fallan, reintenta cada minuto; nunca pregunta. Variables en
+  NAS o el montaje fallan, reintenta cada minuto; nunca pregunta. **El alumno ve en su
+  terminal** (v1.5) si se ha montado el NAS, cada captura guardada y los avisos. ⚠ **Carpeta
+  creada pero sin capturas** = Remmina no ha llegado a conectar (equipo apagado o sin
+  ruta): es lo previsto, y ahora lo dice. Variables en
   `comun.sh` (`NAS_*`, `CAPTURAS_INTERVALO`, `PREFIJO_CAPTURAS`,
   `FICHERO_CRED_MODORDP`, `FICHERO_SESION_MODORDP`). `cifs-utils`
   se incluye en la ISO (`0a-CreaISO.sh` v1.5). **Validado en VM** con la
