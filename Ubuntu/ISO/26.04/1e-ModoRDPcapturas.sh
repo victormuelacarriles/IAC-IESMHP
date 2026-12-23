@@ -8,7 +8,8 @@
 #  segundos, en la subcarpeta del usuario que se ha identificado en 1d. Es el
 #  equivalente a un software de aula/proctoring: lo administra el propietario
 #  del equipo, no es oculto (1d ya muestra en el terminal el usuario y su
-#  equipo) y solo funciona mientras hay una conexión RDP de examen abierta.
+#  equipo, y avisa de las capturas). Captura el escritorio completo desde que el
+#  alumno se identifica, esté o no Remmina conectado (v1.6).
 #
 #  Arranque: lo lanza 0b-Github.sh (o 1-SetupLiveCD.sh) en modo RDP JUSTO tras
 #  clonar/actualizar el repo —lo primero que corre por detrás, antes de 1c—,
@@ -27,8 +28,8 @@
 #       NAS_IP_RESPALDO (10.0.1.100).
 #    5. Monta //NAS/PruebaRapidosX3/Actividad/Capturas con ese usuario del
 #       dominio (solo root).
-#    6. Cada CAPTURAS_INTERVALO s, SI Remmina tiene una conexión RDP abierta,
-#       captura la pantalla completa, la pasa a WebP (1e-ConvierteWebp.py) y la
+#    6. Cada CAPTURAS_INTERVALO s captura la pantalla completa (con Remmina
+#       conectado o no), la pasa a WebP (1e-ConvierteWebp.py) y la
 #       sube como (IP2 = dos últimos octetos de la IP de ESTE equipo, el
 #       terminal desde el que se conecta el alumno; no la del equipo remoto):
 #         <usuario>/ModoRdp-<IP2>/<aaaammdd>/ModoRdp-<usuario>-<IP2>-<aaaammdd>-<hhmmss>.webp
@@ -38,13 +39,13 @@
 #
 #  Headless: nunca pregunta nada. Si el NAS o el montaje fallan, reintenta cada
 #  minuto; si se pierde el montaje, lo rehace. Corre hasta que se apaga el
-#  equipo. Todo al log; lo principal (NAS, sin conexión, cada captura) también en
+#  equipo. Todo al log; lo principal (NAS, cada captura, errores) también en
 #  el terminal del modo RDP, para que el alumno vea si se está grabando.
 #  Log: /var/log/IAC-IESMHP/Ubuntu/1e-ModoRDPcapturas.sh.log. Como root.
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.5-20261223"   # 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.6-20261223"   # 1.6: captura siempre, esté o no Remmina conectado; 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -299,12 +300,8 @@ monta_nas() {
 }
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 6. Bucle: captura mientras haya una conexión RDP de Remmina abierta
+# 6. Bucle: captura desde que hay un alumno identificado
 # ═════════════════════════════════════════════════════════════════════════════
-remmina_conectado() {
-    ss -Htnp state established '( dport = :3389 )' 2>/dev/null | grep -q '"remmina"'
-}
-
 # Conversión a WebP: código aparte (misma carpeta, o la copia de la ISO).
 PY_WEBP_FILE="$_DIR/1e-ConvierteWebp.py"
 [[ -f "$PY_WEBP_FILE" ]] || PY_WEBP_FILE="/iac-iesmhp/1e-ConvierteWebp.py"
@@ -346,8 +343,7 @@ guarda_captura() {
 
 DIR_USUARIO=""
 NAS=""
-CONECTADO=-1   # -1 = aún no se sabe (el aviso de «sin conexión» sale una vez por corte)
-log "Entrando en el bucle de capturas (cada ${CAPTURAS_INTERVALO}s con examen abierto)."
+log "Entrando en el bucle de capturas (cada ${CAPTURAS_INTERVALO} s, con Remmina conectado o no)."
 while true; do
     # Si después se identifica un profesor, dejar de capturar y soltar el NAS.
     if es_profesor; then
@@ -369,12 +365,6 @@ while true; do
             sleep 60; continue
         fi
     fi
-    if remmina_conectado; then
-        CONECTADO=1
-        guarda_captura || true
-    elif [[ $CONECTADO -ne 0 ]]; then
-        CONECTADO=0
-        warn_t "Remmina no está conectado a ningún equipo: no se toman capturas hasta que conecte."
-    fi
+    guarda_captura || true
     sleep "$CAPTURAS_INTERVALO"
 done

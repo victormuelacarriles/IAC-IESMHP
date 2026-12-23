@@ -237,14 +237,14 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   `/etc/polkit-1/rules.d/00-iac-00-profesor.rules` (se evalúa antes que la de
   bloqueo de 1b, que no se toca). Si después se identifica un alumno, 1d borra
   los dos, pone otra contraseña aleatoria y quita el bloqueo de pantalla.
-- **1e (v1.5, 2026-12-23) = registro de actividad del examen en el NAS** (la
+- **1e (v1.6, 2026-12-23) = registro de actividad del examen en el NAS** (la
   captura sin destello la hace la **extensión GNOME Shell**
   `iac-captura@iesmhp.local` y la del portal, de respaldo, `1e-CapturaPortal.py`;
   ambas en la misma carpeta o `/iac-iesmhp/`):
   equipos del centro como cliente ligero para una prueba supervisada
   (`PruebaRapidosX3/Actividad`); guarda en el NAS una imagen de la pantalla
-  cada `CAPTURAS_INTERVALO` s (30) **mientras hay una conexión RDP de Remmina
-  abierta** (`ss … :3389`). Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
+  completa cada `CAPTURAS_INTERVALO` s (30) **desde que el alumno se identifica,
+  esté o no Remmina conectado** (v1.6; antes solo con una conexión abierta). Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
   (lo primero del trabajo de fondo), con `setsid`. (1) asegura `cifs-utils`
   (ya en la ISO; si no, lo instala); (2) **captura SIN flash** (v1.3): el API interno
   `org.gnome.Shell.Screenshot` solo atiende a una **lista blanca de emisores**
@@ -277,9 +277,8 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   IP del **terminal de origen** (p. ej. `33.45`), no la del equipo remoto: con
   varias pantallas podría haber varios. Headless: si el
   NAS o el montaje fallan, reintenta cada minuto; nunca pregunta. **El alumno ve en su
-  terminal** (v1.5) si se ha montado el NAS, cada captura guardada y los avisos. ⚠ **Carpeta
-  creada pero sin capturas** = Remmina no ha llegado a conectar (equipo apagado o sin
-  ruta): es lo previsto, y ahora lo dice. Variables en
+  terminal** (v1.5) si se ha montado el NAS, cada captura guardada y los avisos; el log lo
+  puede leer sin sudo. Variables en
   `comun.sh` (`NAS_*`, `CAPTURAS_INTERVALO`, `PREFIJO_CAPTURAS`,
   `FICHERO_CRED_MODORDP`, `FICHERO_SESION_MODORDP`). `cifs-utils`
   se incluye en la ISO (`0a-CreaISO.sh` v1.5). **Validado en VM** con la

@@ -78,7 +78,7 @@ DOMINIO_NETBIOS_AD="IESMHP"   # para CIFS se prueba primero este y luego DOMINIO
 NAS_OCTETO="253"
 NAS_IP_RESPALDO="10.0.1.100"
 NAS_RUTA_CAPTURAS="PruebaRapidosX3/Actividad/Capturas"   # \\NAS\PruebaRapidosX3\Actividad\Capturas
-CAPTURAS_INTERVALO=30         # segundos entre capturas (solo con una conexión de Remmina abierta)
+CAPTURAS_INTERVALO=30         # segundos entre capturas (desde que el alumno se identifica)
 FICHERO_CRED_MODORDP="/run/iac-modordp/credenciales"     # 1d lo escribe, 1e lo lee y lo borra
 FICHERO_SESION_MODORDP="/run/iac-modordp/sesion"         # 1d escribe usuario= y tipo= (P/A); lo leen 1c y 1e
 # Mientras exista, la extensión iac-bloqueo@iesmhp.local cierra toda aplicación que
