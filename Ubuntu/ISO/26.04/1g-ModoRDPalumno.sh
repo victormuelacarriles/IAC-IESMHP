@@ -18,7 +18,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.0-20261223"
+VERSIONSCRIPT="1.1-20261225"   # 1.1: no coincide con 1c, que cambia el mismo fichero de claves
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -41,14 +41,14 @@ RECORRIDO=60                # segundos entre recorridos completos con profesor
 
 # Deja como única clave de profesor la de «$1» (IPs separadas por comas) y «$2»;
 # sin argumentos, ninguna. mv: sshd nunca lee el fichero a medias.
-autoriza() {
-    local nuevo
+autoriza() (
     install -d -m 700 /root/.ssh
-    nuevo="$(mktemp /root/.ssh/.autorizadas.XXXXXX)" || return 1
+    exec 8< /root/.ssh && flock -w 5 8       # 1c-ModoRDPresto.sh cambia el mismo fichero
+    nuevo="$(mktemp /root/.ssh/.autorizadas.XXXXXX)" || exit 1
     grep -sv " ${MARCA}\$" "$AUTORIZADAS" > "$nuevo"
     [[ $# -eq 0 ]] || printf 'from="%s" %s %s\n' "$1" "$2" "$MARCA" >> "$nuevo"
     chmod 600 "$nuevo" && mv -f "$nuevo" "$AUTORIZADAS"
-}
+)
 
 echo "$(date '+%F %T') === 1g-ModoRDPalumno.sh (vs$VERSIONSCRIPT) iniciado (PID $$) ==="
 trap 'autoriza; exit 0' TERM INT

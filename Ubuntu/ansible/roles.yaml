@@ -27,6 +27,7 @@
      - { role: DirtyFrag, tags: DirtyFrag } #Evalua y mitiga la vuln. "Dirty Frag" (CVE-2026-43284 ESP/IPsec + CVE-2026-43500 RxRPC): bloquea esp4/esp6/rxrpc
      - { role: Docker, tags: Docker } #Docker ROOTLESS para todos los usuarios (locales y dominio): sistema + autoconfiguración por usuario en cada login (hook PAM + servicio de usuario)
      - { role: preparaAD, tags: preparaAD } #Prerequisitos para unión a dominio Active Directory (realmd+SSSD+adcli). NO une al dominio: ver roles/preparaAD/CLAUDE.md
+     - { role: supervision, tags: supervision } #Extensión GNOME (sin activar) y paquetes para la supervisión desde el equipo del profesor. No captura nada por sí solo. Ver roles/supervision/CLAUDE.md
      # vmware SIEMPRE el ÚLTIMO: compila vmmon/vmnet para TODOS los kernels instalados (incluido
      # el que trae el full-upgrade del primer arranque) y deja hooks de kernel + servicio de arranque
      # para que VMware NUNCA pida "Kernel Module Updater". Ver roles/vmware/CLAUDE.md

@@ -1,16 +1,18 @@
 <!doctype html>
 <!-- =============================================================================
-  1f-Visor.html — visor de las capturas del aula (modo RDP, equipo del profesor)
+  1f-Visor.html — visor de las capturas del aula (equipo del profesor)
 
-  1f-ModoRDPprofesor.sh lo copia como «Capturas/index.html». Se abre con doble clic,
-  sin servidor: por eso los datos no se leen con fetch (el navegador no lo permite
-  en file://) sino cargando cada 10 s «visor/datos.js», que escribe
-  1f-RecogeCapturas.py. Todo son rutas relativas: una copia de la carpeta entera
-  (la del NAS, por ejemplo) funciona igual en cualquier otro equipo.
+  Lo copian en la carpeta de capturas, como «index.html», 1f-ModoRDPprofesor.sh (Live)
+  y Supervision/supervision.py (Ubuntu instalado). Se abre con doble clic, sin servidor:
+  por eso los datos no se leen con fetch (el navegador no lo permite en file://) sino
+  cargando cada 10 s «visor/datos.js», que escribe 1f-RecogeCapturas.py. Todo son rutas
+  relativas: una copia de la carpeta entera (la del NAS, por ejemplo) funciona igual en
+  cualquier otro equipo.
 
-  datos.js:  datos({generado, alumnos: [{u, i, n, v, g: [{d, x, t}]}]})
+  datos.js:  datos({generado, alumnos: [{u, p, i, e, n, v, g: [{d, x, t}]}]})
     Uno por usuario y equipo: el mismo usuario puede estar en varios a la vez.
-    u usuario · i IP corta del equipo · n nombre · v hora de la última recogida ·
+    u usuario · p ModoRdp o Ubuntu (instalado) · i IP corta del equipo · e nombre del
+    equipo, si es un Ubuntu instalado · n nombre · v hora de la última recogida ·
     g grupos de capturas: d día aaaammdd · x extensión · t segundos del día: el
     primero y, después, lo que pasa entre una y la siguiente.
 ============================================================================= -->
@@ -138,7 +140,7 @@
 const CADA = 10;          // segundos entre lecturas de datos.js
 const PARADO = 40;        // sin capturas durante estos segundos: se marca al alumno
 const $ = id => document.getElementById(id);
-const alumnos = new Map();   // «usuario|IP corta» → {nombre, visto, h: [horas], f: [rutas], tarjeta, fila...}
+const alumnos = new Map();   // «usuario|prefijo|IP corta» → {nombre, visto, h: [horas], f: [rutas], tarjeta, fila...}
 const ocultos = new Set();   // claves sin marcar en el selector; quien llega nuevo se ve
 let inicio = 0, fin = 0;     // primera y última captura del aula (segundos)
 let ahora = 0;               // momento que se muestra
@@ -167,9 +169,10 @@ window.datos = function (d) {
   grabacion = Date.now() / 1000 - generado > 60;
   const vistos = new Set();
   for (const x of d.alumnos) {
-    const clave = `${x.u}|${x.i}`;
+    const clave = `${x.u}|${x.p}|${x.i}`;
     vistos.add(clave);
     const a = alumnos.get(clave) ?? nuevo(clave, x.u, x.i);
+    a.equipo = x.e || (x.p === "ModoRdp" ? nombreEquipo(x.u) : x.i);
     a.nombre = x.n; a.visto = x.v; a.h = []; a.f = [];
     const todas = [];
     for (const g of x.g) {
@@ -179,8 +182,8 @@ window.datos = function (d) {
         s += paso;
         const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
         dia.setHours(h, m, s % 60, 0);
-        const carpeta = `${x.u}/ModoRdp-${x.i}/${g.d}/`;
-        const nombre = `ModoRdp-${x.u}-${x.i}-${g.d}-${dos(h)}${dos(m)}${dos(s % 60)}`;
+        const carpeta = `${x.u}/${x.p}-${x.i}/${g.d}/`;
+        const nombre = `${x.p}-${x.u}-${x.i}-${g.d}-${dos(h)}${dos(m)}${dos(s % 60)}`;
         todas.push([dia.getTime() / 1000, [carpeta, nombre, g.x]]);
       }
     }
@@ -188,11 +191,11 @@ window.datos = function (d) {
     for (const [h, f] of todas) { a.h.push(h); a.f.push(f); }
   }
   for (const [c, a] of alumnos) if (!vistos.has(c)) { a.tarjeta.remove(); a.fila.remove(); alumnos.delete(c); }
-  // Todos los equipos de un usuario se llaman igual: si tiene varios, se añade la IP.
-  const veces = {};
-  for (const a of alumnos.values()) veces[a.usuario] = (veces[a.usuario] ?? 0) + 1;
+  // En modo RDP todos los equipos de un usuario se llaman igual: si tiene varios, se añade la IP.
+  const veces = {}, quien = a => `${a.usuario}|${a.equipo}`;
+  for (const a of alumnos.values()) veces[quien(a)] = (veces[quien(a)] ?? 0) + 1;
   for (const a of alumnos.values()) {
-    a.equipo = nombreEquipo(a.usuario) + (veces[a.usuario] > 1 ? ` · ${a.ip}` : "");
+    if (veces[quien(a)] > 1) a.equipo += ` · ${a.ip}`;
     for (const b of a.rotulos) b.replaceChildren(...conEquipo(a));
   }
   const conDatos = [...alumnos.values()].filter(a => a.h.length);

@@ -1,0 +1,30 @@
+---
+# Prepara el equipo para la supervisión desde el del profesor
+# (utilesUbuntuControl/Supervision). No captura ni arranca nada.
+
+- name: Paquetes para convertir las capturas y avisar al alumno
+  ansible.builtin.apt:
+    name: [python3-pil, zenity, libnotify-bin]
+    state: present
+    update_cache: false
+
+# La misma extensión que lleva el Live (única copia, en ISO/26.04). Queda sin activar:
+# la activa y desactiva el programa del profesor. GNOME solo la ve al iniciar sesión.
+- name: Extensión de GNOME para capturar sin destello
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../ISO/26.04/iac-captura@iesmhp.local/"
+    dest: /usr/share/gnome-shell/extensions/iac-captura@iesmhp.local/
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+
+- name: Las capturas que no se lleguen a recoger se borran a los 7 días
+  ansible.builtin.copy:
+    dest: /etc/tmpfiles.d/iac-capturas.conf
+    content: |
+      # Instalado por el rol Ansible supervision (IAC-IESMHP)
+      d /var/lib/iac-capturas 0700 root root 7d
+    owner: root
+    group: root
+    mode: "0644"

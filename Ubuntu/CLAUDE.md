@@ -190,7 +190,9 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   (v2.2, 2026-12-14): borra todo lo de `~/Desktop` (incluido el icono «Instalar
   Ubuntu») y oculta los iconos automáticos de la extensión DING (`show-home`,
   `show-trash`, `show-network-volumes`, `show-volumes`). Sin bloqueo de pantalla.
-- **1c (v1.5) = resto, lento, por detrás**: instala/arranca `openssh-server`
+- **1c (v1.6) = resto, lento, por detrás**: primero (v1.6) sustituye las claves SSH que 1b tomó de
+  la ISO por las de `Autorizados.txt` **de GitHub** (las del clonado o, si falló, descargadas), para
+  root y `ubuntu`; sin claves válidas no toca nada. Después instala/arranca `openssh-server`
   (`ssh root@IP` con clave), **espera a que 1d identifique al usuario** (v1.3) y,
   si no es profesor, purga LibreOffice y navegadores. Solo espera mientras 1d
   siga vivo; si 1d termina sin identificar a nadie, **no desinstala nada**
@@ -349,6 +351,10 @@ ls /var/log/IAC-IESMHP/Ubuntu/
     publique una clave antes que el profesor es aceptado hasta que este arranque.
   - Si en el equipo del profesor se identifica un alumno, se borra la clave y las capturas
     pasan a `/root/Capturas-<fecha>`.
+- **Profesor en un Ubuntu instalado** (2026-12-25): `utilesUbuntuControl/Supervision/supervision.sh`
+  recoge a los alumnos en modo RDP (entra con su clave de `Autorizados.txt`, sin 1f/1g) y además
+  captura a los que están en un Ubuntu instalado. Usa `1f-RecogeCapturas.py` como módulo y el mismo
+  visor: al cambiarlos, probar los dos usos. Ver su `CLAUDE.md`.
 - Los lanza `0b-Github.sh` (1ª pregunta: 1b y 1d de la ISO; tras clonar, 1e y
   1c del repo) o `1-SetupLiveCD.sh` (2ª pregunta, v23.7: 1b, 1d en segundo
   plano, 1e y 1c con la salida a `/dev/null` —ya tienen su log—, y espera a 1d).

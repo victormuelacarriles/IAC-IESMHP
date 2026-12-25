@@ -9,6 +9,9 @@
 #    - 1-SetupLiveCD.sh, si se pulsa «R» en la 2ª pregunta.
 #
 #  Pasos:
+#    0. (v1.6) Sustituye las claves SSH que 1b tomó de la ISO por las de
+#       Autorizados.txt de GitHub: una ISO antigua admite así una clave nueva y deja
+#       de admitir una retirada.
 #    1. Instala y arranca openssh-server: mantenimiento por `ssh root@IP` con
 #       las claves de Autorizados.txt (las puso 1b en /root/.ssh/authorized_keys).
 #       (v1.5) Si el equipo es una máquina virtual de VMware, instala las VMware
@@ -27,7 +30,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.5-20261223"   # 1.5: en una VM de VMware instala las VMware Tools; 1.4: con un profesor reactiva snapd, para que funcione Firefox; 1.3: no desinstala nada hasta que 1d identifica al usuario, ni si es profesor; 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
+VERSIONSCRIPT="1.6-20261225"   # 1.6: claves SSH de Autorizados.txt de GitHub, no las de la ISO; 1.5: en una VM de VMware instala las VMware Tools; 1.4: con un profesor reactiva snapd, para que funcione Firefox; 1.3: no desinstala nada hasta que 1d identifica al usuario, ni si es profesor; 1.1: paso 3, usuario del dominio; 1.2: 1d lo lanzan 0b/1 a la vez que esto; sin autoremove
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -49,6 +52,44 @@ err()  { echo -e "${RED}[rdp-resto][✗]${NC} $*" >&2; exit 1; }
 
 log "=== 1c-ModoRDPresto.sh (vs$VERSIONSCRIPT) iniciado: $(date) ==="
 export DEBIAN_FRONTEND=noninteractive
+USUARIO_LIVE="${SUDO_USER:-ubuntu}"
+[[ "$USUARIO_LIVE" == "root" ]] && USUARIO_LIVE="ubuntu"
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 0. Claves SSH autorizadas: las de GitHub, no las del día en que se hizo la ISO
+# ═════════════════════════════════════════════════════════════════════════════
+# Las del repo recién clonado o, si no se pudo clonar, descargadas. Sustituyen a las
+# que puso 1b, menos la del profesor que haya añadido 1g (acaba en « iac-profesor»).
+claves_github() {   # sin comentarios ni líneas vacías
+    { cat "$FICHERO_AUTORIZADOS" 2>/dev/null \
+        || curl -fsS --max-time 20 "${GITRAW}/Autorizados.txt" \
+        || wget -q --timeout=20 --tries=1 -O - "${GITRAW}/Autorizados.txt"; } \
+        | tr -d '\r' | grep -vE '^[[:space:]]*(#|$)'
+}
+# $1 = usuario, $2 = su .ssh. Lo hace el propio usuario: el alumno podría haber puesto
+# ahí un enlace a otro sitio. mv: sshd nunca lee el fichero a medias.
+pone_claves() {
+    # shellcheck disable=SC2016
+    timeout 20 runuser -u "$1" -- sh -c '
+        umask 077; mkdir -p "$1" && cd "$1" || exit 1
+        exec 8< . && flock -w 5 8        # 1g cambia el mismo fichero
+        { cat; grep -s " iac-profesor\$" authorized_keys; } > .autorizadas.nuevas
+        mv -f .autorizadas.nuevas authorized_keys' sh "$2" <<<"$CLAVES"
+}
+actualiza_claves() {
+    local numero home_live
+    CLAVES="$(claves_github)"
+    numero="$(ssh-keygen -l -f - <<<"$CLAVES" 2>/dev/null | wc -l)"
+    if (( numero == 0 )); then
+        warn "Sin claves válidas de GitHub: siguen las de la ISO."
+        return 1
+    fi
+    pone_claves root /root/.ssh || warn "No se pudieron cambiar las claves SSH de root."
+    home_live="$(getent passwd "$USUARIO_LIVE" | cut -d: -f6)"
+    pone_claves "$USUARIO_LIVE" "$home_live/.ssh" || warn "No se pudieron cambiar las claves SSH de ${USUARIO_LIVE}."
+    log "Claves SSH de GitHub: ${numero} (root y ${USUARIO_LIVE})."
+}
+actualiza_claves; CLAVES_OK=$?
 
 # ═════════════════════════════════════════════════════════════════════════════
 # 1. SSH para el mantenimiento (root con clave)
@@ -104,8 +145,6 @@ abre_vmware_usuario() {
         && log "VMware Tools: portapapeles compartido en marcha." \
         || warn "No se pudo abrir la parte de usuario de las VMware Tools (portapapeles)."
 }
-USUARIO_LIVE="${SUDO_USER:-ubuntu}"
-[[ "$USUARIO_LIVE" == "root" ]] && USUARIO_LIVE="ubuntu"
 VIRTUAL="$(systemd-detect-virt --vm 2>/dev/null)"
 [[ "$VIRTUAL" == "vmware" ]] && instala_vmware_tools
 
@@ -152,6 +191,7 @@ activa_snapd() {
 log "Esperando a saber quién usa el equipo antes de desinstalar..."
 if espera_sesion; then
     USUARIO_SESION="$(sed -n 's/^usuario=//p' "$FICHERO_SESION_MODORDP" | head -n1)"
+    (( CLAVES_OK == 0 )) || actualiza_claves   # ya hay red: se ha validado en el dominio
     [[ "$VIRTUAL" == "vmware" ]] && abre_vmware_usuario
     if grep -qx 'tipo=P' "$FICHERO_SESION_MODORDP"; then
         log "${USUARIO_SESION} es PROFESOR: no se desinstala nada."

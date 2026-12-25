@@ -87,6 +87,11 @@ PUERTO_CLAVE_PROFESOR=922
 BUSCA_PROFESOR_INTERVALO=10   # segundos entre consultas de cada alumno
 RECOGIDA_INTERVALO=10         # segundos entre recogidas de capturas del profesor
 VIGILA_CLAVES_INTERVALO=30    # segundos entre comprobaciones de que solo hay una clave
+# Supervisión desde un Ubuntu instalado (utilesUbuntuControl/Supervision). Usa también
+# CAPTURAS_LOCAL_INTERVALO, CAPTURAS_INTERVALO (si solo puede capturar con destello),
+# RECOGIDA_INTERVALO y, en el equipo del alumno, DIR_CAPTURAS_LOCAL.
+SUPERVISION_BUSQUEDA=30       # segundos entre búsquedas de equipos en la red del aula
+SUPERVISION_SIN_PROFESOR=600  # segundos sin noticias del profesor para que el alumno deje de capturar
 FICHERO_CRED_MODORDP="/run/iac-modordp/credenciales"     # 1d lo escribe, 1e lo lee y lo borra
 FICHERO_SESION_MODORDP="/run/iac-modordp/sesion"         # 1d escribe usuario= y tipo= (P/A); lo leen 1c y 1e
 # Mientras exista, la extensión iac-bloqueo@iesmhp.local cierra toda aplicación que
