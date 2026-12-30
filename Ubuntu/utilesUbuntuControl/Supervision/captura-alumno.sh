@@ -6,18 +6,20 @@
 #  instalado y lo arranca como servicio temporal «iac-supervision» (de root o, si root
 #  no deja entrar, del propio alumno).
 #
-#  Cada <intervalo> s mira quién está sentado delante (sesión activa de seat0):
+#  Cada <intervalo> s mira quién está sentado delante (sesión activa de seat0) y quién ha
+#  entrado por RDP (sesión gráfica sin asiento). Puede haber varios a la vez: cada uno
+#  tiene su propio proceso, y uno lento no frena al resto.
 #    - alumno en el escritorio → avisa una vez por sesión y captura;
 #    - profesor, pantalla de inicio, bloqueada o consola de texto → no captura.
-#  Las sesiones abiertas por RDP no están en seat0: no se capturan.
 #
 #  Captura sin destello con la extensión iac-captura@iesmhp.local (rol Ansible
 #  «supervision»). Sin ella, por el portal, con destello y cada <intervalo_destello> s.
 #
 #  Guarda en <capturas>, con el esquema del modo RDP:
 #    <usuario>/Ubuntu-<IP2>/<aaaammdd>/[mini/]Ubuntu-<usuario>-<IP2>-<fecha>-<hora>.webp
-#  Deja en «estado» una línea «usuario|estado|detalle|login». El profesor da señales de
-#  vida tocando su fichero en «profes/»: si ninguno lo hace en <sin_profesor> s, termina.
+#  Deja en «estado» una línea «usuario|estado|detalle|login|sitio» por persona (sitio:
+#  local o RDP), o «|nadie|||». El profesor da señales de vida tocando su fichero en
+#  «profes/»: si ninguno lo hace en <sin_profesor> s, termina.
 #
 #  Uso: captura-alumno.sh <IP2> <capturas> <intervalo> <intervalo_destello> <sin_profesor>
 #  Solo anota en el journal los cambios:  journalctl -u iac-supervision
@@ -39,19 +41,33 @@ umask 077
 mkdir -p "$CAPTURAS"
 find "$CAPTURAS" -type f -mtime +7 -delete   # restos de un profesor que no volvió
 
-# ── Quién está sentado ───────────────────────────────────────────────────────
-SESION=""; LOGIN=""; UID_AL=""; TIPO_SESION=""; BLOQUEADA=""; ENTORNO=()
-quien_esta() {
-    local k v clase=""
-    SESION="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
-    [[ -n "$SESION" ]] || return 1
-    while IFS='=' read -r k v; do
-        case "$k" in
-            Name) LOGIN="$v" ;; User) UID_AL="$v" ;; Class) clase="$v" ;;
-            Type) TIPO_SESION="$v" ;; LockedHint) BLOQUEADA="$v" ;;
-        esac
-    done < <(loginctl show-session "$SESION" -p Name -p User -p Class -p Type -p LockedHint 2>/dev/null)
-    [[ "$clase" == user* && "$UID_AL" =~ ^[0-9]+$ ]]
+# ── Quién hay ────────────────────────────────────────────────────────────────
+# Una línea «orden sesión uid sitio tipo bloqueada login» por persona. Si alguien tiene varias
+# sesiones cuenta una: su escritorio es el mismo, y la consola de texto solo si no hay otra.
+sesiones() {
+    local activa s k v login uid clase tipo bloqueada asiento marcha
+    activa="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
+    for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+        login=""; uid=""; clase=""; tipo=""; bloqueada=no; asiento=""; marcha=""
+        while IFS='=' read -r k v; do
+            case "$k" in
+                Name) login="$v" ;; User) uid="$v" ;; Class) clase="$v" ;; Type) tipo="$v" ;;
+                LockedHint) bloqueada="${v:-no}" ;; Seat) asiento="$v" ;; State) marcha="$v" ;;
+            esac
+        done < <(loginctl show-session "$s" -p Name -p User -p Class -p Type -p LockedHint -p Seat -p State 2>/dev/null)
+        [[ "$clase" == user* && "$uid" =~ ^[0-9]+$ && "$marcha" != closing ]] || continue
+        if [[ "$s" == "$activa" ]]; then
+            [[ "$tipo" == tty ]] && k=2 || k=0
+            echo "$k $s $uid local ${tipo:-?} $bloqueada $login"
+        elif [[ -z "$asiento" && "$tipo" =~ ^(wayland|x11)$ ]]; then
+            echo "1 $s $uid RDP $tipo $bloqueada $login"
+        fi
+    done | sort -n | awk '!ya[$3]++'
+}
+# Lo de UID_AL en SESION, SITIO, TIPO_SESION, BLOQUEADA y LOGIN. Falla si ya no está.
+SESION=""; LOGIN=""; UID_AL=""; SITIO=""; TIPO_SESION=""; BLOQUEADA=""; ENTORNO=()
+mi_sesion() {
+    read -r _ SESION _ SITIO TIPO_SESION BLOQUEADA LOGIN < <(sesiones | awk -v u="$UID_AL" '$3 == u')
 }
 # USUARIO y TIPO (P/A) según EnciendeAlumno.py. Quien no esté en la lista cuenta como alumno.
 identifica() {
@@ -152,75 +168,116 @@ captura() {
     [[ -e "$dir/$nombre.$ext" ]]
 }
 
-# ── Estado, cambio de alumno y final ─────────────────────────────────────────
+# ── Proceso de cada persona ──────────────────────────────────────────────────
 ACTUAL=""; ESTADO=""; USUARIO=""; TIPO=""; CAPTURANDO=0
 estado() {   # $1 = estado, $2 = detalle
-    local linea="$USUARIO|$1|${2:-}|$LOGIN"
+    local linea="$USUARIO|$1|${2:-}|$LOGIN|$SITIO"
     [[ "$linea" != "$ESTADO" ]] || return 0
     ESTADO="$linea"
     echo "$linea"
-    printf '%s\n' "$linea" > "$D/estado.nuevo" && mv -f "$D/estado.nuevo" "$D/estado"
+    printf '%s\n' "$linea" > "$D/sesiones/.$UID_AL" && mv -f "$D/sesiones/.$UID_AL" "$D/sesiones/$UID_AL"
 }
 deja_alumno() {
-    local bus="/run/user/$UID_ANTES/bus"
-    if (( CAPTURANDO )) && [[ -S "$bus" ]]; then
-        UID_AL="$UID_ANTES"
+    if (( CAPTURANDO )) && [[ -S "/run/user/$UID_AL/bus" ]]; then
         [[ "$METODO" != extension ]] || como_alumno timeout 5 gnome-extensions disable "$EXT" >/dev/null 2>&1
         (( ! PERMISO )) || como_alumno timeout 5 "${PERMISOS[@]}" \
             org.freedesktop.impl.portal.PermissionStore.DeletePermission screenshot screenshot '' >/dev/null 2>&1
         [[ "${1:-}" != fin ]] || notifica normal "Fin de la supervisión" "Ya no se captura tu pantalla."
     fi
-    CAPTURANDO=0; PERMISO=0; METODO=""; ACTUAL=""
+    CAPTURANDO=0; PERMISO=0; METODO=""
 }
-UID_ANTES=0
-termina() {
-    trap - EXIT TERM INT
-    deja_alumno fin
-    rm -rf "$D/profes" "$D/estado"
-    exit 0
-}
-trap termina EXIT TERM INT
-
-ronda() {
-    local uid
-    if ! quien_esta; then
-        [[ -z "$ACTUAL" ]] || deja_alumno
-        LOGIN=""; USUARIO=""; estado nadie; return
+ronda() {   # falla cuando la persona ya no está
+    mi_sesion || return 1
+    if [[ "$SESION" != "$ACTUAL" ]]; then
+        deja_alumno
+        ACTUAL="$SESION"; identifica
     fi
-    if [[ "$SESION $UID_AL" != "$ACTUAL" ]]; then
-        uid="$UID_AL"; deja_alumno; UID_AL="$uid"
-        ACTUAL="$SESION $UID_AL"; UID_ANTES="$UID_AL"; identifica
-    fi
-    [[ "$TIPO" != P ]] || { estado profesor; return; }
-    (( EUID == 0 || EUID == UID_AL )) || { estado otro; return; }
-    [[ "$TIPO_SESION" != tty ]] || { estado texto; return; }
-    [[ "$BLOQUEADA" != yes ]] || { estado bloqueada; return; }
+    [[ "$TIPO" != P ]] || { estado profesor; return 0; }
+    (( EUID == 0 || EUID == UID_AL )) || { estado otro; return 0; }
+    [[ "$TIPO_SESION" != tty ]] || { estado texto; return 0; }
+    [[ "$BLOQUEADA" != yes ]] || { estado bloqueada; return 0; }
     if (( ! CAPTURANDO )); then
-        prepara_entorno || { estado fallo "la sesión aún no está lista"; return; }
-        elige_metodo; CAPTURANDO=1; avisa_alumno
+        prepara_entorno || { estado fallo "la sesión aún no está lista"; return 0; }
+        elige_metodo; CAPTURANDO=1; estado ""; avisa_alumno
     fi
     if (( $(df --output=avail -k "$CAPTURAS" | tail -n1) < LIBRE_MINIMO )); then
-        estado fallo "disco del alumno lleno"; return
+        estado fallo "disco del alumno lleno"; return 0
     fi
     if [[ "$METODO" == extension ]]; then
-        if activa_extension && captura; then FALLOS=0; estado ok; return; fi
-        (( ++FALLOS < 3 )) || { METODO=portal; MOTIVO="la extensión no responde"; }
-        return
+        if activa_extension && captura; then FALLOS=0; estado ok; return 0; fi
+        (( ++FALLOS >= 3 )) || return 0
+        if ! extension_responde; then METODO=portal; MOTIVO="la extensión no responde"
+        elif [[ "$SITIO" == RDP ]]; then estado fallo "no da imagen (¿ha desconectado el RDP?)"
+        else estado fallo "no da imagen"; fi
+        return 0
     fi
     # Con destello se captura menos, pero se mira igual de a menudo quién está. La 2ª
     # comparación, por si han atrasado el reloj.
     (( SECONDS >= PROXIMA || PROXIMA - SECONDS > INTERVALO_DESTELLO )) || return 0
     PROXIMA=$(( SECONDS + INTERVALO_DESTELLO ))
-    if [[ "$MOTIVO" == "la extensión no responde" ]] && extension_responde; then elige_metodo; return; fi
-    if captura; then estado destello "$MOTIVO"; else estado fallo "no se puede capturar: $MOTIVO"; fi
+    if [[ "$MOTIVO" == "la extensión no responde" ]] && extension_responde; then elige_metodo; return 0; fi
+    if captura; then estado destello "$MOTIVO"
+    elif [[ "$SITIO" == RDP ]]; then estado fallo "$MOTIVO, o ha desconectado el RDP"
+    else estado fallo "no se puede capturar: $MOTIVO"; fi
+}
+espera() {   # $1 = cuándo empezó la vuelta
+    local falta=$(( INTERVALO - (SECONDS - $1) ))
+    (( falta <= INTERVALO )) || falta="$INTERVALO"      # por si han cambiado la hora
+    (( falta < 1 )) || { sleep "$falta" & wait $!; }    # con wait, atiende enseguida la orden de parar
+}
+# «trap :» y no «trap ""»: una segunda orden de parar no corta la limpieza, y los programas
+# que se lancen en ella sí se pueden parar.
+termina_persona() {
+    trap - EXIT; trap : TERM INT
+    deja_alumno "${1:-}"
+    rm -f "$D/sesiones/$UID_AL"
+    echo "$USUARIO|fin"
+    exit 0
+}
+atiende() {   # $1 = uid
+    local inicio
+    UID_AL="$1"
+    trap 'termina_persona fin' TERM INT; trap termina_persona EXIT
+    while inicio=$SECONDS; ronda; do espera "$inicio"; done
+}
+
+# ── Principal: un proceso por persona ────────────────────────────────────────
+declare -A PROCESOS=()       # uid → pid
+termina() {
+    local p
+    trap - EXIT; trap : TERM INT
+    (( ! ${#PROCESOS[@]} )) || kill "${PROCESOS[@]}" 2>/dev/null
+    for p in "${PROCESOS[@]}"; do
+        while kill -0 "$p" 2>/dev/null; do wait "$p"; done
+    done
+    rm -rf "$D/profes" "$D/sesiones" "$D"/estado*
+    exit 0
+}
+reparte() {
+    local uid
+    for uid in "${!PROCESOS[@]}"; do
+        kill -0 "${PROCESOS[$uid]}" 2>/dev/null || unset "PROCESOS[$uid]"
+    done
+    while read -r _ _ uid _; do
+        [[ -n "${PROCESOS[$uid]:-}" ]] || { atiende "$uid" & PROCESOS[$uid]=$!; }
+    done < <(sesiones)
+}
+junta_estados() {
+    cat "$D"/sesiones/* > "$D/estado.nuevo" 2>/dev/null
+    if [[ ! -s "$D/estado.nuevo" ]]; then
+        (( ! ${#PROCESOS[@]} )) || return 0      # acaban de empezar
+        echo "|nadie|||" > "$D/estado.nuevo"
+    fi
+    mv -f "$D/estado.nuevo" "$D/estado"
 }
 hay_profesor() { [[ -n "$(find "$D/profes" -type f -newermt "-$SIN_PROFESOR seconds" 2>/dev/null)" ]]; }
 
+rm -rf "$D/sesiones"; mkdir -p "$D/sesiones"
+trap termina EXIT TERM INT
 while hay_profesor; do
-    inicio=$SECONDS
-    ronda
-    falta=$(( INTERVALO - (SECONDS - inicio) ))
-    (( falta <= INTERVALO )) || falta="$INTERVALO"      # por si han cambiado la hora
-    (( falta < 1 )) || { sleep "$falta" & wait $!; }    # con wait, atiende enseguida la orden de parar
+    vuelta=$SECONDS
+    reparte
+    junta_estados
+    espera "$vuelta"
 done
 echo "Ningún profesor en $SIN_PROFESOR s: termino."

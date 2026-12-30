@@ -78,7 +78,7 @@ class Origen:
         self.ip = ip
         self.usuario = None
         self.recibidas = set(recibidas)   # ficheros ya traídos (aunque luego se borren por falta de sitio)
-        self.ultima = 0.0        # hora (del alumno) del fichero más nuevo de la última vuelta
+        self.ultima = {}         # como Recolector.vistas → hora (del alumno) de su fichero más nuevo de la última vuelta
         self.contacto = 0.0
         self.avisado = False     # ya se ha dicho que no responde
         self.hilo = None
@@ -128,7 +128,7 @@ class Recolector:
 
     def guarda(self, origen, flujo):
         """Escribe las capturas del tar que llega por <flujo>."""
-        primero = True
+        nuevas = set()       # en un Ubuntu instalado puede haber varios alumnos a la vez
         with tarfile.open(fileobj=flujo, mode="r|") as tar:
             for miembro in tar:
                 partes = CAPTURA.fullmatch(miembro.name)
@@ -143,11 +143,12 @@ class Recolector:
                 os.utime(parcial, (hora, hora))
                 parcial.rename(fichero)
                 origen.recibidas.add(miembro.name)
-                if primero:              # el más nuevo de los que faltaban
-                    primero = False
-                    if hora > origen.ultima:     # si no, es solo atraso: no dice que siga vivo
-                        self.vistas[partes[1], partes[2], partes[3]] = time.time()
-                    origen.ultima = hora
+                quien = partes[1], partes[2], partes[3]
+                if quien not in nuevas:  # el más nuevo de los que le faltaban
+                    nuevas.add(quien)
+                    if hora > origen.ultima.get(quien, 0):     # si no, es solo atraso: no dice que siga vivo
+                        self.vistas[quien] = time.time()
+                    origen.ultima[quien] = hora
 
     def escribe_datos(self):
         """Lista de todas las capturas que hay en <destino>, para el visor.

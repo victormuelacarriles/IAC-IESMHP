@@ -11,6 +11,9 @@
 #
 #  A un equipo que no está en el inventario no se le hace nada, salvo que sea un Live en
 #  modo RDP (tiene /run/iac-modordp): entonces se recogen sus capturas.
+#
+#  En un equipo puede haber varias personas (una sentada y otras por RDP). El del profesor
+#  se trata como los demás; a quien lanza esto no se le captura en él.
 # =============================================================================
 import argparse
 import asyncio
@@ -32,6 +35,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import typing
 from concurrent.futures import ThreadPoolExecutor
 
 AQUI = pathlib.Path(__file__).resolve().parent
@@ -53,8 +57,10 @@ REINTENTO_AJENO = 300     # lo mismo, si no es del aula
 CIERRE = 45               # s como mucho para cerrar cada equipo
 PROFESOR = re.sub(r"[^A-Za-z0-9._@-]", "_", f"{VAR.get('USER', 'profesor')}@{socket.gethostname()}")
 
-# Lo que se ejecuta en cada equipo. Responde una línea «IAC|clase|usuario|estado|detalle|login»
-# y, detrás, el tar con las capturas que faltan aquí. $modo:
+MAX_SESIONES = 100        # personas por equipo que se aceptan
+
+# Lo que se ejecuta en cada equipo. Responde «IAC|clase», una línea por persona
+# «usuario|estado|detalle|login|sitio», «IAC|fin» y el tar con las capturas que faltan aquí. $modo:
 #   sigue   da señales de vida al agente        cierra  lo para, si no hay otro profesor
 #   borra   borra de ese equipo lo ya traído (solo si el agente está parado)
 SITIO = f"""
@@ -68,8 +74,9 @@ exec 3<&0
 if [ -d /run/iac-modordp ]; then
     f=/run/iac-modordp/sesion
     u="$(sed -n 's/^usuario=//p' $f 2>/dev/null | head -n1)"
-    echo "IAC|live|$u|$(sed -n 's/^tipo=//p' $f 2>/dev/null | head -n1)||"
-    [ -n "$u" ] && ! grep -qx tipo=P $f && cd "$B" 2>/dev/null && manda "$cuantas" -path "./$u/*"
+    grep -qx tipo=P $f 2>/dev/null && e=profesor || e=ok
+    printf 'IAC|live\n%s|%s|||\nIAC|fin\n' "$u" "$e"
+    [ -n "$u" ] && [ $e = ok ] && cd "$B" 2>/dev/null && manda "$cuantas" -path "./$u/*"
     exit 0
 fi
 activo() { systemctl $U is-active -q iac-supervision 2>/dev/null; }
@@ -84,9 +91,9 @@ elif [ "$modo" = borra ]; then
 fi
 if activo; then
     [ "$modo" = cierra ] || touch "$D/profes/$profe"
-    echo "IAC|activo|$(cat "$D/estado" 2>/dev/null || echo '||')"
+    printf 'IAC|activo\n%s\nIAC|fin\n' "$(cat "$D/estado" 2>/dev/null || echo '||||')"
 else
-    echo "IAC|parado||||"
+    printf 'IAC|parado\n||||\nIAC|fin\n'
 fi
 cd "$B" 2>/dev/null && manda "$cuantas" -newermt "@$(( $(date +%s) - edad ))"
 """
@@ -128,6 +135,24 @@ def corta(ip):
     return ".".join(ip.split(".")[2:])
 
 
+class Sesion(typing.NamedTuple):
+    """Una persona en un equipo. Sin usuario: lo que se sabe del equipo cuando no hay nadie."""
+    usuario: str = ""
+    estado: str = ""
+    detalle: str = ""
+    login: str = ""
+    sitio: str = ""       # local o RDP; vacío en un Live
+
+
+def lee_sesion(linea, clase):
+    usuario, estado, detalle, login, sitio = (linea.decode("utf-8", "replace").strip().split("|") + [""] * 5)[:5]
+    if not recogida.USUARIO.fullmatch(usuario):
+        usuario = ""
+    if clase == "live" and not usuario:
+        estado = "libre"
+    return Sesion(usuario, limpia(estado), limpia(detalle), limpia(login), limpia(sitio))
+
+
 class Equipo(recogida.Origen):
     def __init__(self, ip, nombre, alumnos, recibidas):
         super().__init__(ip, recibidas)
@@ -138,10 +163,14 @@ class Equipo(recogida.Origen):
         self.rechaza = False
         self.proximo = 0.0          # no volver a entrar antes (time.monotonic)
         self.clase = ""             # live, instalado, ajeno
-        self.usuario = self.login = self.estado = self.detalle = self.dicho = ""
+        self.sesiones = []
+        self.dicho = {}             # usuario → lo último que se ha anotado de él
 
     def reciente(self):
         return bool(self.contacto) and time.monotonic() - self.contacto < recogida.SIN_NOTICIAS
+
+    def estados(self):
+        return {s.estado for s in self.sesiones}
 
 
 class Supervision:
@@ -263,8 +292,8 @@ class Supervision:
             escritor.close()
 
     async def recorre(self):
-        ips = [ip for red in self.redes for n in range(1, 255) if (ip := f"{red}.{n}") not in self.propias
-               and ip not in self.evita and str(n) != VAR["NAS_OCTETO"]
+        ips = [ip for red in self.redes for n in range(1, 255)
+               if ((ip := f"{red}.{n}") not in self.evita or ip in self.propias) and str(n) != VAR["NAS_OCTETO"]
                and not (ip in self.equipos and (self.equipos[ip].reciente() or self.equipos[ip].rechaza))]
         return await asyncio.gather(*map(self.saluda, ips))
 
@@ -306,27 +335,26 @@ class Supervision:
         respuesta = []
 
         def usa(proceso):
-            for linea in itertools.islice(iter(lambda: proceso.stdout.readline(1000), b""), 30):
+            lineas = iter(lambda: proceso.stdout.readline(1000), b"")
+            for linea in itertools.islice(lineas, 30):
                 if linea.startswith(b"IAC|"):     # antes puede hablar el .bashrc del alumno
                     break
             else:
                 return False
-            campos = (linea.decode("utf-8", "replace").strip().split("|") + [""] * 5)[1:6]
-            clase, usuario, estado, detalle, login = campos
+            clase, sesiones = linea.decode("utf-8", "replace").strip().split("|")[1], []
+            for linea in itertools.islice(lineas, MAX_SESIONES + 1):
+                if linea.startswith(b"IAC|fin"):
+                    break
+                sesiones.append(lee_sesion(linea, clase))
+            else:
+                return False
             if clase != "live" and not equipo.nombre:
                 clase = "ajeno"
             respuesta.append(clase)
             equipo.contacto = time.monotonic()
             equipo.rechaza = False
             equipo.clase = clase if clase in ("live", "ajeno") else "instalado"
-            if clase == "live":
-                equipo.usuario = usuario if recogida.USUARIO.fullmatch(usuario) else ""
-                equipo.estado, equipo.detalle = ("profesor" if estado == "P" else "ok") if equipo.usuario else "libre", ""
-            elif clase == "activo":
-                equipo.usuario = usuario if recogida.USUARIO.fullmatch(usuario) else ""
-                equipo.estado, equipo.detalle, equipo.login = estado, limpia(detalle), login
-            elif clase == "parado":
-                equipo.usuario, equipo.estado, equipo.detalle = "", "", ""
+            equipo.sesiones = [] if clase == "ajeno" else sesiones
             if clase != "ajeno":
                 self.recolector.guarda(equipo, proceso.stdout)
             return True
@@ -345,6 +373,9 @@ class Supervision:
     def lanza(self, equipo, cuenta):
         login = cuenta.split("@")[0].lower()
         usuarios = "".join(f"{l} {u} {t}\n" for l, (u, _, t) in self.usuarios.items() if cuenta == "root" or l == login)
+        if equipo.ip in self.propias:     # la primera línea manda: aquí, quien supervisa es profesor
+            yo = VAR.get("USER", "").split("@")[0].lower()
+            usuarios = f"{yo} {self.usuarios.get(yo, (yo,))[0]} P\n" * bool(yo) + usuarios
         paquete = io.BytesIO()
         with tarfile.open(fileobj=paquete, mode="w:gz") as tar:
             for f in (AQUI / "captura-alumno.sh", ISO / "1e-ConvierteWebp.py", ISO / "1e-CapturaPortal.py"):
@@ -358,7 +389,7 @@ class Supervision:
                                [PROFESOR, corta(equipo.ip), VAR["CAPTURAS_LOCAL_INTERVALO"], VAR["CAPTURAS_INTERVALO"],
                                 SIN_PROFESOR], paquete.getvalue(), lambda proceso: False)
         if error:
-            equipo.estado, equipo.detalle = "fallo", limpia(error.splitlines()[-1])
+            equipo.sesiones = [Sesion(estado="fallo", detalle=limpia(error.splitlines()[-1]))]
             self.anota(f"{equipo.nombre}: no arranca la captura: {error}")
         else:
             equipo.proximo = time.monotonic() + 3
@@ -379,14 +410,17 @@ class Supervision:
                 equipo.proximo = time.monotonic() + REINTENTO_AJENO
             elif clase == "parado" and not self.fin.is_set():
                 self.lanza(equipo, cuenta)
-            elif equipo.estado == "otro" and equipo.login and equipo.login not in cuentas:
-                cuentas.append(equipo.login)      # sentado hay otro alumno: con su cuenta
-                continue
+            elif "otro" in equipo.estados() and equipo.estados() <= {"otro", "profesor"}:
+                # Solo hay otros alumnos: con la cuenta de uno de ellos.
+                otras = [s.login for s in equipo.sesiones if s.estado == "otro" and s.login and s.login not in cuentas]
+                if otras:
+                    cuentas += otras
+                    continue
             return
         equipo.cuenta = None
-        if equipo.estado != "otro":
+        if "otro" not in equipo.estados():
             equipo.rechaza = True
-            equipo.usuario = ""
+            equipo.sesiones = []
         equipo.proximo = time.monotonic() + (REINTENTO if equipo.nombre else REINTENTO_AJENO)
 
     # ── Cierre ───────────────────────────────────────────────────────────────
@@ -443,32 +477,34 @@ class Supervision:
     def nombre(self, usuario):
         return self.usuarios.get(usuario.lower(), ("", "", ""))[1]
 
-    def fila(self, e):
-        """(prioridad, usuario, nombre, equipo, IP, estado, color, última captura), o None si va en el resumen."""
-        prefijo = "ModoRdp" if e.clase == "live" else "Ubuntu"
-        vista = self.recolector.vistas.get((e.usuario, prefijo, corta(e.ip)))
-        ultima = time.strftime("%H:%M:%S", time.localtime(vista)) if vista else ""
-        donde = e.nombre or (f"RDP-{e.usuario}" if e.usuario else "modo RDP")
-        if e.clase == "live":
-            donde = f"RDP-{e.usuario}" if e.usuario else "modo RDP"
+    def filas(self, e):
+        """[(prioridad, usuario, nombre, equipo, IP, estado, color, última captura)], sin lo que va en el resumen."""
+        donde = e.nombre or "modo RDP"
         if e.rechaza:
-            return (0, "", "", donde, e.ip, "NO ACCEDE", "r", "") if e.nombre else None
+            return [(0, "", "", donde, e.ip, "NO ACCEDE", "r", "")] if e.nombre else []
         if e.saludo == "windows":
-            return (3, "", "", donde, e.ip, "Windows: todavía no", "t", "")
-        if not e.contacto or e.estado in ("profesor", "nadie", "libre") or e.clase == "ajeno":
-            return None
+            return [(3, "", "", donde, e.ip, "Windows: todavía no", "t", "")]
+        if not e.contacto:
+            return []
+        return [self.fila(e, s) for s in e.sesiones
+                if s.estado not in ("profesor", "nadie", "libre") and (s.usuario or e.reciente())]
+
+    def fila(self, e, s):
+        vista = self.recolector.vistas.get((s.usuario, "ModoRdp" if e.clase == "live" else "Ubuntu", corta(e.ip)))
+        ultima = time.strftime("%H:%M:%S", time.localtime(vista)) if vista else ""
+        donde = f"RDP-{s.usuario}" if e.clase == "live" else e.nombre + (" (RDP)" if s.sitio == "RDP" else "")
         if not e.reciente():
-            return (0, e.usuario, self.nombre(e.usuario), donde, e.ip, "APAGADO o sin red", "r", ultima) if e.usuario else None
-        texto, color = ESTADOS.get(e.estado, (e.estado, "r"))
-        if e.estado == "ok" and time.time() - (vista or 0) > 40:
+            return (0, s.usuario, self.nombre(s.usuario), donde, e.ip, "APAGADO o sin red", "r", ultima)
+        texto, color = ESTADOS.get(s.estado, (s.estado, "r"))
+        if s.estado == "ok" and time.time() - (vista or 0) > 40:
             texto, color = ("sin capturas nuevas", "r") if vista else ("OK, esperando la primera captura", "a")
-        if e.detalle:
-            texto += f": {e.detalle}"
-        return (0 if color == "r" else 1, e.usuario, self.nombre(e.usuario), donde, e.ip, texto, color, ultima)
+        if s.detalle:
+            texto += f": {s.detalle}"
+        return (0 if color == "r" else 1, s.usuario, self.nombre(s.usuario), donde, e.ip, texto, color, ultima)
 
     def lineas(self, ancho):
         equipos = sorted(self.equipos.values(), key=lambda e: tuple(map(int, e.ip.split("."))))
-        filas = sorted((f for f in map(self.fila, equipos) if f), key=lambda f: (f[0], f[1].lower()))
+        filas = sorted(itertools.chain.from_iterable(map(self.filas, equipos)), key=lambda f: (f[0], f[1].lower()))
         capturando = sum(f[5].startswith("OK") for f in filas)
         salida = [f"\x1b[1mSupervisión de {self.aula} {self.modulo}\x1b[0m  ·  {time.strftime('%H:%M:%S')}  ·  {capturando} con captura",
                   f"Visor: {self.carpeta / 'index.html'}", ""]
@@ -488,11 +524,13 @@ class Supervision:
         def resumen(titulo, elegidos):
             if elegidos:
                 salida.append(f"{titulo} ({len(elegidos)}): {', '.join(elegidos)}")
-        resumen("Sin sesión", [e.nombre for e in equipos if e.clase == "instalado" and e.estado == "nadie" and e.reciente()])
-        resumen("Modo RDP, sin identificar", [e.ip for e in equipos if e.clase == "live" and e.estado == "libre" and e.reciente()])
-        resumen("Profesores", [f"{e.usuario} ({e.nombre or e.ip})" for e in equipos if e.estado == "profesor" and e.reciente()])
-        resumen("Apagados", [e.nombre for e in equipos if e.nombre and not e.saludo and not e.reciente() and not e.usuario])
-        presentes = {e.usuario.lower() for e in equipos if e.reciente()}
+        resumen("Sin sesión", [e.nombre for e in equipos if e.clase == "instalado" and "nadie" in e.estados() and e.reciente()])
+        resumen("Modo RDP, sin identificar", [e.ip for e in equipos if e.clase == "live" and "libre" in e.estados() and e.reciente()])
+        resumen("Profesores", [f"{s.usuario} ({e.nombre or e.ip})" for e in equipos if e.reciente()
+                               for s in e.sesiones if s.estado == "profesor"])
+        resumen("Apagados", [e.nombre for e in equipos if e.nombre and not e.saludo and not e.reciente()
+                             and not any(s.usuario for s in e.sesiones)])
+        presentes = {s.usuario.lower() for e in equipos if e.reciente() for s in e.sesiones}
         resumen(f"Faltan de {self.modulo}", [u for u in self.lista if u.lower() not in presentes])
         resumen("Otros Ubuntu de la red que no dejan entrar", [e.ip for e in equipos if e.rechaza and not e.nombre])
         if any(f[5].startswith("NO ACCEDE") for f in filas):
@@ -503,13 +541,16 @@ class Supervision:
 
     def pinta(self):
         for e in list(self.equipos.values()):          # los cambios, al log
-            fila = self.fila(e)
-            dicho = " ".join(filter(None, (fila[1], fila[5]))) if fila else e.estado if e.reciente() else ""
-            if dicho != e.dicho:
-                e.dicho = dicho
-                if dicho:
-                    texto = f"{e.nombre or e.ip}: {'sin sesión' if dicho == 'nadie' else dicho}"
+            dicho = {f[1]: f[5] for f in self.filas(e)}
+            if e.reciente():
+                dicho |= {s.usuario: "sin sesión" if s.estado == "nadie" else s.estado for s in e.sesiones
+                          if s.estado in ("profesor", "nadie", "libre")}
+                dicho |= {u: "ya no está" for u in e.dicho if u and u not in dicho and not e.rechaza}
+            for usuario, texto in dicho.items():
+                if e.dicho.get(usuario) != texto:
+                    texto = f"{e.nombre or e.ip}: {usuario} {texto}".replace(":  ", ": ")
                     self.anota(texto) if self.tty else self.escribe(texto)
+            e.dicho = dicho
         if self.tty:
             ancho, alto = shutil.get_terminal_size()
             lineas = self.lineas(ancho)

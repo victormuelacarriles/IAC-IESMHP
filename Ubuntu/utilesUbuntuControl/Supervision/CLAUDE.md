@@ -24,17 +24,23 @@ Reutiliza, sin copiarlos, `1f-RecogeCapturas.py` (clase `Recolector`), `1f-Visor
   responden. La conexión SSH se reutiliza: un inicio de sesión por equipo, no uno cada 10 s.
 - **Live en modo RDP** (tiene `/run/iac-modordp`): ya captura él; solo se recoge.
 - **Ubuntu instalado**, solo si está en el inventario del aula: arranca el servicio temporal
-  `iac-supervision`. Avisa al alumno una vez por sesión y captura cada 5 s.
+  `iac-supervision`. Avisa al alumno una vez por sesión y captura cada 5 s. El equipo del
+  profesor se trata como los demás.
 - Un equipo que no está en el inventario ni es un Live **no se toca**.
-- Solo se captura a quien está **sentado delante** (sesión activa de `seat0`). Nunca a
-  profesores (tipo `P` en `EnciendeAlumno.py`), sesiones por RDP, pantalla bloqueada ni consola.
+- Se captura a **todos los alumnos con escritorio abierto** en el equipo: el sentado (sesión
+  activa de `seat0`) y los conectados por RDP, que salen como `IABD-16 (RDP)`. Cada uno tiene su
+  proceso en el agente. Nunca a profesores (tipo `P` en `EnciendeAlumno.py`) ni, en su propio
+  equipo, a quien lanza la supervisión; tampoco pantallas bloqueadas, consola ni sesiones SSH.
+- Un alumno en un Live en modo RDP conectado a un equipo del aula sale **dos veces**: la pantalla
+  del Live y la del equipo remoto.
 - Entra como **root**. Si no puede, prueba las cuentas de los alumnos de ese equipo; en ese
-  caso el alumno podría parar la captura (se vería el hueco) y el Monitor cuenta esa
-  sesión SSH como suya.
+  caso el alumno podría parar la captura (se vería el hueco), el Monitor cuenta esa
+  sesión SSH como suya y, si hay varios alumnos en el equipo, solo se captura a uno.
 - `NO ACCEDE`: la pantalla muestra la orden que el alumno pega para poner las claves.
 
 Sin el rol Ansible [`supervision`](../../ansible/roles/supervision/CLAUDE.md), o hasta que el
 alumno cierre sesión y vuelva a entrar una vez tras aplicarlo, captura con destello, cada 30 s.
+Por RDP hay que **cerrar la sesión**: desconectar no basta, porque sigue abierta.
 
 ## Dónde quedan las capturas
 
@@ -55,4 +61,6 @@ misma carpeta y trae lo que falta. Marca de sesión sin cerrar: `visor/en-curso`
 
 ## Pendiente
 
+- **RDP desconectado sin cerrar sesión**: sin comprobar qué da GNOME (pantalla bloqueada, fallo o
+  la última imagen). Si no da imagen, sale «NO SE CAPTURA: no da imagen».
 - **Windows 11** (profesor y alumno): otra tanda. Hoy sale como «Windows: todavía no».

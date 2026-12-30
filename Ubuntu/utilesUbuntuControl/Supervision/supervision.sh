@@ -20,8 +20,8 @@
 #
 #  Qué hace:
 #    - Busca en la red del aula los equipos encendidos, y sigue buscando mientras dura.
-#    - Ubuntu instalado: avisa al alumno que está sentado, arranca la captura (una cada
-#      5 s) y la trae. No captura a profesores ni sesiones abiertas por RDP.
+#    - Ubuntu instalado, también este: avisa a cada alumno, sentado o conectado por RDP,
+#      arranca la captura (una cada 5 s) y la trae. No captura a profesores.
 #    - Live en modo RDP: ya captura él solo; aquí solo se traen.
 #    - Todo va a Escritorio/Capturas/<fecha>-<aula>/: abre index.html para ver el
 #      mosaico, el mismo del modo RDP.
