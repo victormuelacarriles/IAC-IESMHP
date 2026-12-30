@@ -1,8 +1,8 @@
 # CLAUDE.md — `utilesUbuntuControl/Supervision/`
 
 El profesor ve las pantallas del aula **desde su Ubuntu instalado**, con su usuario normal y
-su clave SSH de siempre (la de `Autorizados.txt`). No abre ningún puerto, y los alumnos no
-lanzan nada. Es la extensión del sistema del modo RDP (`1e`/`1f`/`1g`), que sigue igual.
+su clave SSH de siempre (la de `Autorizados.txt`). No abre ningún puerto a la red (el visor, solo
+en `127.0.0.1`), y los alumnos no lanzan nada. Es la extensión del sistema del modo RDP (`1e`/`1f`/`1g`), que sigue igual.
 
 ```bash
 bash supervision.sh SMRD AOD     # aula y, opcional, módulo (dice quién falta)
@@ -14,6 +14,7 @@ bash supervision.sh --ayuda
 | `supervision.sh` | Lanzador y ayuda. Carga `comun.sh` en el entorno. |
 | `supervision.py` | Programa del profesor: busca equipos, entra, recoge, tabla en pantalla. |
 | `captura-alumno.sh` | Agente que se **envía por SSH** al alumno en cada sesión. No se instala. |
+| `mensaje-alumno.py` | Muestra un mensaje en la pantalla del alumno. También se envía cada vez. |
 
 Reutiliza, sin copiarlos, `1f-RecogeCapturas.py` (clase `Recolector`), `1f-Visor.html`,
 `1e-ConvierteWebp.py` y `1e-CapturaPortal.py` de `ISO/26.04/`.
@@ -42,6 +43,22 @@ Sin el rol Ansible [`supervision`](../../ansible/roles/supervision/CLAUDE.md), o
 alumno cierre sesión y vuelva a entrar una vez tras aplicarlo, captura con destello, cada 30 s.
 Por RDP hay que **cerrar la sesión**: desconectar no basta, porque sigue abierta.
 
+## Mensajes a los alumnos
+
+Con el visor abierto en `http://127.0.0.1:9220/` (`SUPERVISION_PUERTO_VISOR`; si está ocupado, otro:
+la dirección sale en pantalla), **✉ Mensaje** manda un texto de hasta 300 caracteres a los alumnos
+marcados en la lista, o al que esté en grande. Cada tarjeta dice Enviado, Leído o No entregado.
+
+- Va por SSH al momento, a Ubuntu instalado y a Live en modo RDP, como servicio `iac-mensaje-<id>`.
+- Es un aviso **urgente** de GNOME, no una ventana: sale por encima de Remmina a pantalla completa y
+  con «No molestar», y no se quita solo. GNOME junta las líneas en un párrafo y enseña unas 6.
+- **Leído**: ha pulsado «Entendido» o el aviso, o lo ha cerrado. Llega en la visita siguiente (10 s).
+- Con la pantalla bloqueada espera a que la desbloquee (4 h como mucho). Si ya tiene uno sin cerrar,
+  el nuevo sale después. La tarjeta solo sigue el último mandado.
+- El servidor solo atiende al usuario que supervisa (mira en `/proc/net/tcp` de quién es la conexión:
+  puede haber alumnos por RDP en el mismo equipo) y rechaza lo que pidan otras páginas web.
+- `index.html` abierto como fichero no tiene el botón. Tampoco el profesor en el Live (`1f`).
+
 ## Dónde quedan las capturas
 
 - **Profesor**: `Escritorio/Capturas/<aaaammdd-hhmm>-<AULA>[-<MÓDULO>]/`, con `index.html`. Se
@@ -57,10 +74,12 @@ misma carpeta y trae lo que falta. Marca de sesión sin cerrar: `visor/en-curso`
 ## Diagnóstico
 
 - Profesor: `~/.local/state/IAC-IESMHP/supervision.log`
-- Alumno: `journalctl -u iac-supervision` (solo cambios de estado)
+- Alumno: `journalctl -u iac-supervision` (solo cambios de estado); mensajes: `journalctl -u 'iac-mensaje-*'`
 
 ## Pendiente
 
+- **Mensajes**: probados solo con simulacros. Falta ver el aviso en GNOME real: por RDP, en local y en
+  un Live con Remmina a pantalla completa.
 - **RDP desconectado sin cerrar sesión**: sin comprobar qué da GNOME (pantalla bloqueada, fallo o
   la última imagen). Si no da imagen, sale «NO SE CAPTURA: no da imagen».
 - **Windows 11** (profesor y alumno): otra tanda. Hoy sale como «Windows: todavía no».

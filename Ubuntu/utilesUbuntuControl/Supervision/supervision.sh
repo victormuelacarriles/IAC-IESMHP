@@ -23,8 +23,10 @@
 #    - Ubuntu instalado, también este: avisa a cada alumno, sentado o conectado por RDP,
 #      arranca la captura (una cada 5 s) y la trae. No captura a profesores.
 #    - Live en modo RDP: ya captura él solo; aquí solo se traen.
-#    - Todo va a Escritorio/Capturas/<fecha>-<aula>/: abre index.html para ver el
-#      mosaico, el mismo del modo RDP.
+#    - Mosaico: abre la dirección http://127.0.0.1:… que sale arriba (Ctrl+clic). Con «Mensaje»
+#      mandas un aviso a la pantalla de los alumnos marcados y ves quién lo ha leído.
+#    - Todo se guarda en Escritorio/Capturas/<fecha>-<aula>/. Al terminar, se ve abriendo
+#      index.html.
 #    - Ctrl+C: para la captura en los Ubuntu instalados, trae lo que falte y termina.
 #
 #  Si este equipo se apaga de golpe, los alumnos siguen capturando 10 minutos. Al volver a

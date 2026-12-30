@@ -9,6 +9,13 @@
   relativas: una copia de la carpeta entera (la del NAS, por ejemplo) funciona igual en
   cualquier otro equipo.
 
+  Mientras dura la supervisión desde un Ubuntu instalado, supervision.py lo sirve además en
+  http://127.0.0.1 y aparece el botón para mandar un mensaje a la pantalla de los alumnos
+  marcados (o del que esté en grande). Abierto como fichero, ese botón no sale.
+    GET mensajes → {conectados: [clave], estados: {clave: {e, d, t, x}}}
+      e enviando, enviado, leido o fallo · d detalle · t cuándo · x el texto
+    POST mensaje  {texto, para: [clave]} → lo mismo
+
   datos.js:  datos({generado, alumnos: [{u, p, i, e, n, v, g: [{d, x, t}]}]})
     Uno por usuario y equipo: el mismo usuario puede estar en varios a la vez.
     u usuario · p ModoRdp o Ubuntu (instalado) · i IP corta del equipo · e nombre del
@@ -66,6 +73,19 @@
   .pie time { font-variant-numeric:tabular-nums; }
   .pie span { grid-column:1/-1; color:var(--tenue); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .parado .pie time { color:var(--aviso); }
+  .pie em { grid-column:1/-1; color:var(--acento); font-size:13px; font-style:normal; overflow-wrap:anywhere; }
+  .pie em.leido { color:var(--vivo); } .pie em.fallo { color:var(--aviso); }
+  button:disabled { opacity:.5; cursor:default; border-color:var(--borde); }
+  dialog { width:min(520px, 92vw); background:var(--panel); color:var(--texto); border:1px solid var(--borde); border-radius:10px; padding:18px; }
+  dialog::backdrop { background:#000a; }
+  dialog h2 { font-size:17px; margin:0 0 10px; }
+  dialog p { margin:0 0 10px; }
+  #para { max-height:30vh; overflow:auto; }
+  #sinConexion, #cuenta { color:var(--tenue); font-size:13px; }
+  #errorMensaje { color:var(--aviso); }
+  #texto { width:100%; font:inherit; color:inherit; background:var(--fondo); border:1px solid var(--borde); border-radius:6px; padding:8px; resize:vertical; }
+  dialog .final { display:flex; gap:8px; align-items:center; margin-top:10px; }
+  #cuenta { flex:1; }
   #vacio { color:var(--tenue); text-align:center; margin:18vh auto 0; max-width:60ch; }
 
   #detalle { height:100%; display:flex; flex-direction:column; gap:10px; }
@@ -94,6 +114,7 @@
   <button id="elegir" aria-expanded="true" aria-controls="selector" title="Mostrar u ocultar la lista de alumnos">☰ Alumnos</button>
   <h1>Capturas del aula</h1>
   <div id="resumen" role="status"></div>
+  <button id="mensaje" hidden></button>
   <label id="zoom">Tamaño <input type="range" id="tamano" min="160" max="640" step="20" value="260"></label>
 </header>
 
@@ -134,6 +155,21 @@
     <button id="directo" title="Tecla Fin">Última captura</button>
   </div>
 </footer>
+
+<dialog id="dialogo" aria-labelledby="tituloMensaje">
+  <form id="formulario">
+    <h2 id="tituloMensaje">Mensaje a la pantalla del alumno</h2>
+    <p id="para"></p>
+    <p id="sinConexion"></p>
+    <textarea id="texto" rows="4" maxlength="300" required aria-label="Texto del mensaje"></textarea>
+    <p id="errorMensaje" role="alert"></p>
+    <div class="final">
+      <span id="cuenta"></span>
+      <button type="button" id="cancelar">Cancelar</button>
+      <button id="enviar" title="Intro">Enviar</button>
+    </div>
+  </form>
+</dialog>
 
 <script>
 "use strict";
@@ -219,12 +255,12 @@ function nuevo(clave, usuario, ip) {
   const t = document.createElement("button");
   t.className = "alumno";
   t.innerHTML = '<div class="pantalla"><span></span><img alt="" hidden></div>' +
-                '<div class="pie"><b></b><time></time><span></span></div>';
+                '<div class="pie"><b></b><time></time><span></span><em hidden></em></div>';
   const fila = document.createElement("li");
   fila.innerHTML = '<label><input type="checkbox"><b></b><span></span></label>';
   const a = {clave, usuario, ip, equipo: "", tarjeta: t, fila, marca: fila.querySelector("input"),
              rotulos: [t.querySelector("b"), fila.querySelector("b")], img: t.querySelector("img"), hueco: t.querySelector(".pantalla span"),
-             reloj: t.querySelector("time"), rotulo: t.querySelector(".pie span"), h: [], f: [], ruta: ""};
+             reloj: t.querySelector("time"), rotulo: t.querySelector(".pie span"), mensaje: t.querySelector("em"), h: [], f: [], ruta: ""};
   t.addEventListener("click", () => abre(a));
   a.marca.addEventListener("change", () => { ocultos[a.marca.checked ? "delete" : "add"](clave); huella(); pinta(); });
   alumnos.set(clave, a);
@@ -281,7 +317,8 @@ function pinta() {
   $("resumen").textContent = !alumnos.size ? "" :
     `${activos} de ${elegidos.length} con imagen` +
     (elegidos.length < alumnos.size ? ` · ${alumnos.size - elegidos.length} sin mostrar` : "") +
-    (grabacion ? " · copia guardada" : "");
+    (mensajes === null && servido ? " · supervisión terminada: abre index.html en la carpeta de las capturas"
+      : grabacion ? " · copia guardada" : "");
   $("vacio").hidden = elegidos.length > 0 || abierto;
   $("vacio").textContent = alumnos.size ? "No hay ningún alumno marcado en la lista."
     : leido ? "Todavía no hay capturas. Aparecerán aquí en cuanto se conecte un alumno."
@@ -289,7 +326,7 @@ function pinta() {
   if (abierto) {
     const i = indice(abierto, ahora), img = $("grande").querySelector("img");
     $("quien").replaceChildren(...conEquipo(abierto), pequeno(
-      ["", abierto.nombre, i < 0 ? "" : hora(abierto.h[i]) + (estaParado(abierto, i) ? " (sin capturas desde entonces)" : "")].filter((x, n) => !n || x).join(" · ")));
+      ["", abierto.nombre, i < 0 ? "" : hora(abierto.h[i]) + (estaParado(abierto, i) ? " (sin capturas desde entonces)" : ""), textoMensaje(abierto)].filter((x, n) => !n || x).join(" · ")));
     $("grande").querySelector("span").textContent = i < 0 ? "Aún no conectado" : "";
     if (i < 0) quita(img); else muestra(img, [entera(abierto.f[i])]);
     $("previa").disabled = i <= 0;
@@ -302,7 +339,69 @@ function pinta() {
   $("desde").textContent = fin ? hora(inicio) : ""; $("hasta").textContent = fin ? hora(fin) : "";
   $("directo").classList.toggle("activo", siguiendo);
   $("marcha").textContent = enMarcha ? "❚❚ Pausa" : "▶ Reproducir";
+  pintaMensajes();
 }
+
+// ── Mensajes a los alumnos (solo si lo sirve supervision.py) ──
+let mensajes = null;         // lo último que ha dicho GET mensajes; null: no responde
+let servido = false;         // ha respondido alguna vez
+let destinatarios = [];      // los del cuadro abierto: no cambian aunque llegue alguien
+const ESTADO = {enviando: "Enviando…", enviado: "Enviado", leido: "Leído", fallo: "No entregado"};
+function textoMensaje(a) {
+  const m = mensajes?.estados[a.clave];
+  return !m ? "" : `✉ ${ESTADO[m.e]}` + (m.e === "enviando" ? "" : ` ${hora(m.t).slice(0, 5)}`) + (m.d ? `: ${m.d}` : "");
+}
+const elegidosMensaje = () => abierto ? [abierto] : visibles();
+const conectado = a => mensajes.conectados.includes(a.clave);
+function pintaMensajes() {
+  $("mensaje").hidden = !mensajes;
+  for (const a of alumnos.values()) {
+    const m = mensajes?.estados[a.clave];
+    a.mensaje.hidden = !m;
+    if (m) { a.mensaje.className = m.e; a.mensaje.textContent = textoMensaje(a); a.mensaje.title = m.x; }
+  }
+  if (!mensajes) return;
+  const n = elegidosMensaje().filter(conectado);
+  $("mensaje").disabled = !n.length;
+  $("mensaje").textContent = "✉ Mensaje" + (n.length ? ` a ${n.length === 1 ? n[0].usuario : n.length}` : "");
+  $("mensaje").title = n.length ? "Sale en su pantalla" : "Ninguno de los marcados está conectado";
+}
+async function pideMensajes(ruta, opciones) {
+  const r = await fetch(ruta, {signal: AbortSignal.timeout(5000), ...opciones});
+  if (!r.ok) throw new Error(r.status);
+  mensajes = await r.json(); servido = true;
+}
+async function leeMensajes() {
+  try { await pideMensajes("mensajes"); } catch { mensajes = null; }
+  pinta();
+  setTimeout(leeMensajes, 3000);
+}
+const cuenta = () => { $("cuenta").textContent = `${$("texto").value.length} de ${$("texto").maxLength}`; };
+$("mensaje").addEventListener("click", () => {
+  const quien = l => l.map(a => `${a.usuario} (${a.equipo})`).join(", ");
+  destinatarios = elegidosMensaje().filter(conectado);
+  const resto = elegidosMensaje().filter(a => !conectado(a));
+  $("para").textContent = `Para ${quien(destinatarios)}`;
+  $("sinConexion").textContent = resto.length ? `Marcados pero sin conexión, no lo reciben: ${quien(resto)}` : "";
+  $("errorMensaje").textContent = "";
+  cuenta(); $("dialogo").showModal(); $("texto").focus();
+});
+$("cancelar").addEventListener("click", () => $("dialogo").close());
+$("texto").addEventListener("input", cuenta);
+$("texto").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!$("enviar").disabled) $("formulario").requestSubmit(); }
+});
+$("formulario").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!$("texto").value.trim()) { $("errorMensaje").textContent = "Escribe el mensaje."; return; }
+  $("enviar").disabled = true;
+  try {
+    await pideMensajes("mensaje", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({texto: $("texto").value, para: destinatarios.map(a => a.clave)})});
+    $("texto").value = ""; $("dialogo").close(); pinta();
+  } catch { $("errorMensaje").textContent = "No se ha podido enviar. ¿Sigue en marcha la supervisión?"; }
+  $("enviar").disabled = false;
+});
 
 // Un navegador instalado como Flatpak solo lee algunas carpetas. Si esta no es una
 // de ellas, al hacer doble clic recibe únicamente index.html, en /run/user/…/doc/.
@@ -377,7 +476,7 @@ $("completa").addEventListener("click", () => document.fullscreenElement ? docum
 $("tamano").addEventListener("input", e => document.documentElement.style.setProperty("--ancho", e.target.value + "px"));
 addEventListener("resize", huella);
 addEventListener("keydown", e => {
-  if (e.target.matches("select, input#tamano") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if ($("dialogo").open || e.target.matches("select, input#tamano") || e.ctrlKey || e.altKey || e.metaKey) return;
   const accion = {ArrowLeft: () => { enMarcha = false; salta(-1); }, ArrowRight: () => { enMarcha = false; salta(1); },
     " ": () => $("marcha").click(), End: () => ve(fin), Home: () => { enMarcha = false; ve(inicio); },
     Escape: () => { if (abierto && !document.fullscreenElement) cierra(); }}[e.key];
@@ -397,6 +496,7 @@ selector();
 pinta();
 lee();
 setInterval(lee, CADA * 1000);
+if (location.protocol === "http:") leeMensajes();
 </script>
 </body>
 </html>

@@ -91,6 +91,7 @@ VIGILA_CLAVES_INTERVALO=30    # segundos entre comprobaciones de que solo hay un
 # CAPTURAS_LOCAL_INTERVALO, CAPTURAS_INTERVALO (si solo puede capturar con destello),
 # RECOGIDA_INTERVALO y, en el equipo del alumno, DIR_CAPTURAS_LOCAL.
 SUPERVISION_BUSQUEDA=30       # segundos entre búsquedas de equipos en la red del aula
+SUPERVISION_PUERTO_VISOR=9220 # el visor, solo en 127.0.0.1 del profesor (si está ocupado, otro)
 SUPERVISION_SIN_PROFESOR=600  # segundos sin noticias del profesor para que el alumno deje de capturar
 FICHERO_CRED_MODORDP="/run/iac-modordp/credenciales"     # 1d lo escribe, 1e lo lee y lo borra
 FICHERO_SESION_MODORDP="/run/iac-modordp/sesion"         # 1d escribe usuario= y tipo= (P/A); lo leen 1c y 1e

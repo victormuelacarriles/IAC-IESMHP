@@ -14,17 +14,24 @@
 #
 #  En un equipo puede haber varias personas (una sentada y otras por RDP). El del profesor
 #  se trata como los demás; a quien lanza esto no se le captura en él.
+#
+#  El visor se sirve en http://127.0.0.1 (clase Web) para poder mandar mensajes desde él: una
+#  página abierta como fichero no puede. Solo atiende a este usuario, porque en este equipo
+#  puede haber alumnos por RDP. En el del alumno los muestra mensaje-alumno.py.
 # =============================================================================
 import argparse
 import asyncio
 import contextlib
 import fcntl
+import http.server
 import importlib.util
 import io
 import itertools
+import json
 import os
 import pathlib
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -58,24 +65,29 @@ CIERRE = 45               # s como mucho para cerrar cada equipo
 PROFESOR = re.sub(r"[^A-Za-z0-9._@-]", "_", f"{VAR.get('USER', 'profesor')}@{socket.gethostname()}")
 
 MAX_SESIONES = 100        # personas por equipo que se aceptan
+MAX_MENSAJE = 300         # caracteres; GNOME enseña unas 6 líneas. El mismo límite que en 1f-Visor.html
 
 # Lo que se ejecuta en cada equipo. Responde «IAC|clase», una línea por persona
-# «usuario|estado|detalle|login|sitio», «IAC|fin» y el tar con las capturas que faltan aquí. $modo:
+# «usuario|estado|detalle|login|sitio», «IAC|fin» y el tar con las capturas que faltan aquí. Antes de
+# las personas, «IAC|mensaje|<id>.leido» (o .fallo) por cada mensaje de $pendientes ya resuelto. $modo:
 #   sigue   da señales de vida al agente        cierra  lo para, si no hay otro profesor
 #   borra   borra de ese equipo lo ya traído (solo si el agente está parado)
 SITIO = f"""
 export LC_ALL=C
-if [ "$(id -u)" = 0 ]; then D=/run/iac-supervision; B={shlex.quote(CAPTURAS_ALUMNO)}; U=
-else D="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}/iac-supervision"; B="$HOME/.local/state/iac-capturas"; U=--user; fi
+if [ "$(id -u)" = 0 ]; then R=/run; B={shlex.quote(CAPTURAS_ALUMNO)}; U=
+else R="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"; B="$HOME/.local/state/iac-capturas"; U=--user; fi
+D="$R/iac-supervision"; M="$R/iac-mensajes"
 """
 REMOTO = recogida.MANDA + SITIO + r"""
-modo="$1"; cuantas="$2"; edad="$3"; profe="$4"; sin_profesor="$5"
+modo="$1"; cuantas="$2"; edad="$3"; profe="$4"; sin_profesor="$5"; pendientes="$6"
 exec 3<&0
+mensajes() { for i in $pendientes; do for f in "$i.leido" "$i.fallo"; do [ ! -e "$M/$f" ] || echo "IAC|mensaje|$f"; done; done; }
 if [ -d /run/iac-modordp ]; then
     f=/run/iac-modordp/sesion
     u="$(sed -n 's/^usuario=//p' $f 2>/dev/null | head -n1)"
     grep -qx tipo=P $f 2>/dev/null && e=profesor || e=ok
-    printf 'IAC|live\n%s|%s|||\nIAC|fin\n' "$u" "$e"
+    echo 'IAC|live'; mensajes
+    printf '%s|%s|||\nIAC|fin\n' "$u" "$e"
     [ -n "$u" ] && [ $e = ok ] && cd "$B" 2>/dev/null && manda "$cuantas" -path "./$u/*"
     exit 0
 fi
@@ -91,9 +103,11 @@ elif [ "$modo" = borra ]; then
 fi
 if activo; then
     [ "$modo" = cierra ] || touch "$D/profes/$profe"
-    printf 'IAC|activo\n%s\nIAC|fin\n' "$(cat "$D/estado" 2>/dev/null || echo '||||')"
+    echo 'IAC|activo'; mensajes
+    printf '%s\nIAC|fin\n' "$(cat "$D/estado" 2>/dev/null || echo '||||')"
 else
-    printf 'IAC|parado\n||||\nIAC|fin\n'
+    echo 'IAC|parado'; mensajes
+    printf '||||\nIAC|fin\n'
 fi
 cd "$B" 2>/dev/null && manda "$cuantas" -newermt "@$(( $(date +%s) - edad ))"
 """
@@ -106,11 +120,20 @@ mkdir -pm 700 "$D/profes" && touch "$D/profes/$profe" || exit 1
 exec systemd-run $U --quiet --collect --unit=iac-supervision -p Nice=10 -p TimeoutStopSec=15 \
     bash "$D/captura-alumno.sh" "$ip2" "$B" "$intervalo" "$destello" "$sin_profesor"
 """
+# Recibe por la entrada un tar.gz con mensaje-alumno.py y el texto, y lo arranca.
+ENVIA = SITIO + r"""
+id="$1"; login="$2"
+umask 077
+mkdir -p "$M/$id" && tar -xzf - -C "$M/$id" --no-same-owner || exit 1
+exec systemd-run $U --quiet --collect --unit="iac-mensaje-$id" -p RuntimeMaxSec=4h \
+    python3 -I "$M/$id/mensaje-alumno.py" "$login"
+"""
 
 # estado que manda el agente → (texto, color)
 ESTADOS = {"ok": ("OK", "v"), "destello": ("OK, con destello", "a"), "bloqueada": ("pantalla bloqueada", "a"),
            "texto": ("en consola de texto: no se captura", "r"), "fallo": ("NO SE CAPTURA", "r"),
            "otro": ("NO ACCEDE a su cuenta", "r"), "": ("arrancando la captura…", "a")}
+SIN_MENSAJES = {"profesor", "nadie", "libre", "otro", "texto"}    # estados en los que no se le puede mandar
 COLOR = {"v": "\x1b[32m", "a": "\x1b[33m", "r": "\x1b[1;31m", "t": "\x1b[2m"}
 
 
@@ -133,6 +156,19 @@ def lee_inventario(fichero):
 
 def corta(ip):
     return ".".join(ip.split(".")[2:])
+
+
+def empaqueta(ficheros, textos):
+    """tar.gz con <ficheros> (rutas) y <textos> (nombre → contenido)."""
+    paquete = io.BytesIO()
+    with tarfile.open(fileobj=paquete, mode="w:gz") as tar:
+        for f in ficheros:
+            tar.add(f, f.name)
+        for nombre, texto in textos.items():
+            ficha = tarfile.TarInfo(nombre)
+            ficha.size = len(texto.encode())
+            tar.addfile(ficha, io.BytesIO(texto.encode()))
+    return paquete.getvalue()
 
 
 class Sesion(typing.NamedTuple):
@@ -172,12 +208,31 @@ class Equipo(recogida.Origen):
     def estados(self):
         return {s.estado for s in self.sesiones}
 
+    def clave(self, s):
+        """La de Recolector.vistas y, unida con «|», la del visor."""
+        return s.usuario, "ModoRdp" if self.clase == "live" else "Ubuntu", corta(self.ip)
+
+
+class Mensaje:
+    """El último mandado a un alumno."""
+
+    def __init__(self, texto, equipo):
+        self.id = secrets.token_hex(8)
+        self.texto, self.equipo = texto, equipo
+        self.pon("enviando")
+
+    def pon(self, estado, detalle=""):
+        """enviando, enviado, leido o fallo."""
+        self.visto = {"e": estado, "d": detalle, "t": round(time.time()), "x": self.texto}
+
 
 class Supervision:
     def __init__(self, op):
         self.op = op
         self.fin = threading.Event()
         self.equipos = {}
+        self.mensajes = {}          # clave del visor → Mensaje
+        self.web = None
         self.sin_sitio = False
         self.lee_datos()
         self.prepara_carpeta()
@@ -333,6 +388,17 @@ class Supervision:
     def recoge(self, equipo, cuenta, modo):
         """Una visita. → live, activo, parado, ajeno, rechazado o caido."""
         respuesta = []
+        pendientes = {m.id: (clave, m) for clave, m in list(self.mensajes.items())
+                      if m.equipo is equipo and m.visto["e"] == "enviado"}
+
+        def resuelve(cual, resultado):
+            clave, m = pendientes.get(cual, ("", None))
+            if m and resultado == "leido":
+                m.pon("leido")
+            elif m:
+                m.pon("fallo", "no se ha podido mostrar, o ha cerrado la sesión sin leerlo")
+            if m:
+                self.anota(f"Mensaje a {clave}: {m.visto['e']}")
 
         def usa(proceso):
             lineas = iter(lambda: proceso.stdout.readline(1000), b"")
@@ -342,9 +408,12 @@ class Supervision:
             else:
                 return False
             clase, sesiones = linea.decode("utf-8", "replace").strip().split("|")[1], []
-            for linea in itertools.islice(lineas, MAX_SESIONES + 1):
+            for linea in itertools.islice(lineas, MAX_SESIONES + len(pendientes) + 1):
                 if linea.startswith(b"IAC|fin"):
                     break
+                if linea.startswith(b"IAC|mensaje|"):
+                    resuelve(*linea.decode("ascii", "replace").strip().split("|")[2].partition(".")[::2])
+                    continue
                 sesiones.append(lee_sesion(linea, clase))
             else:
                 return False
@@ -362,7 +431,7 @@ class Supervision:
         cuantas = 0 if self.sin_sitio else recogida.POR_VUELTA
         error = None
         try:
-            error = self.entra(equipo, cuenta, REMOTO, [modo, cuantas, self.edad(), PROFESOR, SIN_PROFESOR],
+            error = self.entra(equipo, cuenta, REMOTO, [modo, cuantas, self.edad(), PROFESOR, SIN_PROFESOR, " ".join(pendientes)],
                                equipo.lista(), usa)
         except (OSError, tarfile.TarError, ValueError):
             pass                     # corte a medias: se sigue en la próxima vuelta
@@ -376,18 +445,13 @@ class Supervision:
         if equipo.ip in self.propias:     # la primera línea manda: aquí, quien supervisa es profesor
             yo = VAR.get("USER", "").split("@")[0].lower()
             usuarios = f"{yo} {self.usuarios.get(yo, (yo,))[0]} P\n" * bool(yo) + usuarios
-        paquete = io.BytesIO()
-        with tarfile.open(fileobj=paquete, mode="w:gz") as tar:
-            for f in (AQUI / "captura-alumno.sh", ISO / "1e-ConvierteWebp.py", ISO / "1e-CapturaPortal.py"):
-                tar.add(f, f.name)
-            ficha = tarfile.TarInfo("usuarios")
-            ficha.size = len(usuarios.encode())
-            tar.addfile(ficha, io.BytesIO(usuarios.encode()))
+        paquete = empaqueta((AQUI / "captura-alumno.sh", ISO / "1e-ConvierteWebp.py", ISO / "1e-CapturaPortal.py"),
+                            {"usuarios": usuarios})
         error = None
         with contextlib.suppress(OSError):
             error = self.entra(equipo, cuenta, LANZA,
                                [PROFESOR, corta(equipo.ip), VAR["CAPTURAS_LOCAL_INTERVALO"], VAR["CAPTURAS_INTERVALO"],
-                                SIN_PROFESOR], paquete.getvalue(), lambda proceso: False)
+                                SIN_PROFESOR], paquete, lambda proceso: False)
         if error:
             equipo.sesiones = [Sesion(estado="fallo", detalle=limpia(error.splitlines()[-1]))]
             self.anota(f"{equipo.nombre}: no arranca la captura: {error}")
@@ -423,6 +487,54 @@ class Supervision:
             equipo.sesiones = []
         equipo.proximo = time.monotonic() + (REINTENTO if equipo.nombre else REINTENTO_AJENO)
 
+    # ── Mensajes ─────────────────────────────────────────────────────────────
+    def destinos(self):
+        """A quién se le puede mandar un mensaje ahora: clave del visor → (equipo, sesión)."""
+        return {"|".join(e.clave(s)): (e, s) for e in list(self.equipos.values()) if e.reciente() and e.cuenta
+                for s in e.sesiones if s.usuario and s.estado not in SIN_MENSAJES}
+
+    def manda(self, texto, claves):
+        destinos = self.destinos()
+        self.anota(f"Mensaje a {', '.join(claves)}: {texto}")
+        for clave in claves:
+            equipo, sesion = destinos.get(clave, (None, None))
+            mensaje = self.mensajes[clave] = Mensaje(texto, equipo)
+            if equipo:
+                threading.Thread(target=self.entrega, args=(clave, mensaje, sesion), daemon=True).start()
+            else:
+                mensaje.pon("fallo", "no está conectado")
+
+    def entrega(self, clave, mensaje, sesion):
+        equipo = mensaje.equipo
+        try:
+            error = self.entra(equipo, equipo.cuenta or "root", ENVIA, [mensaje.id, sesion.login],
+                               empaqueta([AQUI / "mensaje-alumno.py"], {"texto": mensaje.texto}), lambda proceso: False)
+        except OSError as fallo:
+            error = str(fallo)
+        if error:
+            mensaje.pon("fallo", limpia(error.splitlines()[-1]))
+            self.anota(f"Mensaje a {clave}: no entregado: {error}")
+        else:
+            mensaje.pon("enviado")
+
+    def sobre_mensajes(self):
+        """Lo que pregunta el visor cada pocos segundos."""
+        return {"conectados": [] if self.fin.is_set() else list(self.destinos()),
+                "estados": {clave: m.visto for clave, m in list(self.mensajes.items())}}
+
+    def abre_web(self):
+        for puerto in (int(VAR["SUPERVISION_PUERTO_VISOR"]), 0):
+            try:
+                self.web = ServidorWeb(self, puerto)
+            except OSError as error:
+                self.anota(f"Visor en el puerto {puerto}: {error}")
+                continue
+            threading.Thread(target=self.web.serve_forever, daemon=True).start()
+            return
+
+    def visor(self):
+        return f"http://{self.web.direccion}/" if self.web else str(self.carpeta / "index.html")
+
     # ── Cierre ───────────────────────────────────────────────────────────────
     def cierra(self, equipo):
         """→ None si se ha parado (o no hacía falta); si no, el motivo."""
@@ -445,7 +557,7 @@ class Supervision:
             if len(equipo.recibidas) == antes or self.sin_sitio:
                 if clase == "parado":
                     with contextlib.suppress(OSError):
-                        self.entra(equipo, equipo.cuenta, REMOTO, ["borra", 0, 0, PROFESOR, 0], equipo.lista(), lambda p: False)
+                        self.entra(equipo, equipo.cuenta, REMOTO, ["borra", 0, 0, PROFESOR, 0, ""], equipo.lista(), lambda p: False)
                 return None
         return "quedan capturas por traer"
 
@@ -490,7 +602,7 @@ class Supervision:
                 if s.estado not in ("profesor", "nadie", "libre") and (s.usuario or e.reciente())]
 
     def fila(self, e, s):
-        vista = self.recolector.vistas.get((s.usuario, "ModoRdp" if e.clase == "live" else "Ubuntu", corta(e.ip)))
+        vista = self.recolector.vistas.get(e.clave(s))
         ultima = time.strftime("%H:%M:%S", time.localtime(vista)) if vista else ""
         donde = f"RDP-{s.usuario}" if e.clase == "live" else e.nombre + (" (RDP)" if s.sitio == "RDP" else "")
         if not e.reciente():
@@ -507,9 +619,10 @@ class Supervision:
         filas = sorted(itertools.chain.from_iterable(map(self.filas, equipos)), key=lambda f: (f[0], f[1].lower()))
         capturando = sum(f[5].startswith("OK") for f in filas)
         salida = [f"\x1b[1mSupervisión de {self.aula} {self.modulo}\x1b[0m  ·  {time.strftime('%H:%M:%S')}  ·  {capturando} con captura",
-                  f"Visor: {self.carpeta / 'index.html'}", ""]
+                  f"Visor: {self.visor()}   (Ctrl+clic para abrirlo)" if self.web else f"Visor: {self.visor()}",
+                  f"Capturas: {self.carpeta}", ""]
         if self.sin_sitio:
-            salida.insert(2, COLOR["r"] + "DISCO LLENO en este equipo: no se traen más capturas (los alumnos las conservan).\x1b[0m")
+            salida.insert(3, COLOR["r"] + "DISCO LLENO en este equipo: no se traen más capturas (los alumnos las conservan).\x1b[0m")
         cabecera = ("USUARIO", "NOMBRE", "EQUIPO", "IP", "ESTADO", "ÚLTIMA")
         tabla = [cabecera] + [(f[1], f[2], f[3], f[4], f[5], f[7]) for f in filas]
         anchos = [max(map(len, columna)) for columna in zip(*tabla)]
@@ -576,7 +689,8 @@ class Supervision:
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, self.senal)
         self.tty = sys.stdout.isatty()
-        self.escribe(("Continúo" if self.continua else "Empieza") + f" la sesión de {self.aula}. Visor: {self.carpeta / 'index.html'}")
+        self.abre_web()
+        self.escribe(("Continúo" if self.continua else "Empieza") + f" la sesión de {self.aula}. Visor: {self.visor()}")
         if self.tty:
             sys.stdout.write("\x1b[?1049h\x1b[?25l")
         threading.Thread(target=self.busca, daemon=True).start()
@@ -602,9 +716,98 @@ class Supervision:
         self.termina()
 
 
-def limpia(texto):
+class ServidorWeb(http.server.ThreadingHTTPServer):
+    def __init__(self, supervision, puerto):
+        self.supervision = supervision
+        super().__init__(("127.0.0.1", puerto), Web)
+        self.direccion = f"127.0.0.1:{self.server_port}"
+
+    def verify_request(self, peticion, cliente):
+        """Solo conexiones de este mismo usuario: el núcleo dice de quién es cada una."""
+        origen, destino = f"0100007F:{cliente[1]:04X}", f"0100007F:{self.server_port:04X}"
+        for tabla in ("/proc/net/tcp", "/proc/net/tcp6"):
+            with contextlib.suppress(OSError):
+                for linea in pathlib.Path(tabla).read_text().splitlines()[1:]:
+                    campos = linea.split()
+                    if campos[1].endswith(origen) and campos[2].endswith(destino):
+                        return campos[7] == str(os.getuid())
+        return False
+
+    def handle_error(self, peticion, cliente):
+        pass                         # el navegador ha cortado: no ensuciar la pantalla
+
+
+class Web(http.server.SimpleHTTPRequestHandler):
+    """La carpeta de la sesión y, en /mensajes y /mensaje, los mensajes a los alumnos."""
+    timeout = 30
+    path = ""                        # si la petición viene mal, no llega a tener
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
+                      ".webp": "image/webp", ".js": "text/javascript"}
+
+    def __init__(self, peticion, cliente, servidor):
+        super().__init__(peticion, cliente, servidor, directory=str(servidor.supervision.carpeta))
+
+    def ajena(self):
+        """Rechaza lo que pida otra página web abierta en el navegador del profesor."""
+        aqui = self.server.direccion
+        if (self.headers.get("Host") == aqui and self.headers.get("Origin", f"http://{aqui}") == f"http://{aqui}"
+                and self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")):
+            return False
+        self.send_error(403)
+        return True
+
+    def send_head(self):             # GET y HEAD de un fichero
+        return None if self.ajena() else super().send_head()
+
+    def do_GET(self):
+        if self.path != "/mensajes":
+            super().do_GET()
+        elif not self.ajena():
+            self.responde()
+
+    def do_POST(self):
+        if self.ajena():
+            return
+        largo = self.headers.get("Content-Length", "")
+        if self.path != "/mensaje" or self.headers.get_content_type() != "application/json" \
+                or not largo.isdecimal() or int(largo) > 65536:
+            self.send_error(400)
+            return
+        try:
+            datos = json.loads(self.rfile.read(int(largo)))
+            texto = limpia(" ".join(datos["texto"].split()), MAX_MENSAJE)
+            claves = list(dict.fromkeys(limpia(c) for c in datos["para"]))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            texto = claves = None
+        if not texto or not claves or self.server.supervision.fin.is_set():
+            self.send_error(400)
+            return
+        self.server.supervision.manda(texto, claves)
+        self.responde()
+
+    def responde(self):
+        cuerpo = json.dumps(self.server.supervision.sobre_mensajes()).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def end_headers(self):
+        if not self.path.endswith((".webp", ".png")):     # una captura no cambia; lo demás, sí
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def list_directory(self, ruta):
+        self.send_error(404)
+
+    def log_message(self, *_):
+        pass
+
+
+def limpia(texto, largo=80):
     """Texto que viene de un alumno: sin nada que pueda tocar la terminal."""
-    return "".join(c for c in texto if c.isprintable())[:80]
+    return "".join(c for c in texto if c.isprintable())[:largo]
 
 
 def avisos_previos(op):
