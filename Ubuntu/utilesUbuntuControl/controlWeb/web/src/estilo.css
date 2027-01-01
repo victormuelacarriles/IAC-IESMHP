@@ -1,0 +1,82 @@
+:root {
+  color-scheme: light dark;
+  --fondo: #e9edec;
+  --panel: #fbfcfc;
+  --tinta: #1b2226;
+  --tenue: #56636a;
+  --linea: #ccd4d4;
+  --verde: #447a1c;
+  --verde-vivo: #5d9a2a;
+  --rojo: #c41d19;
+  --foco: #1d6fb8;
+  /* Estados: son colores de pantalla, iguales con tema claro y oscuro. */
+  --pantalla: #20282d;
+  --apagado: #9aa7ae;
+  --arrancando: #b06a00;
+  --encendido: #2b6a8c;
+  --listo: #447a1c;
+  --fallo: #ff8f86;
+  --radio: 10px;
+  --suave: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #12171a;
+    --panel: #1b2226;
+    --tinta: #e8eded;
+    --tenue: #9dabb1;
+    --linea: #313c42;
+    --verde: #4a851f;
+    --verde-vivo: #7cbf42;
+    --rojo: #ff8f86;
+    --foco: #7cc0ff;
+    --pantalla: #0b0f11;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--fondo);
+  color: var(--tinta);
+  font: 400 1rem/1.5 'Archivo Variable', system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1, h2 { font-stretch: 112%; font-weight: 700; line-height: 1.15; text-wrap: balance; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+
+.boton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-height: 44px;
+  padding: 0.5rem 1.1rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-weight: 620;
+  background: var(--verde);
+  color: #fff;
+  transition: filter 0.15s, transform 0.15s var(--suave), background-color 0.2s;
+}
+.boton:hover:not(:disabled) { filter: brightness(1.12); }
+.boton:active:not(:disabled) { transform: scale(0.97); }
+.boton:disabled { background: transparent; border-color: var(--linea); color: var(--tenue); cursor: default; }
+.boton.suave { background: transparent; border-color: var(--linea); color: var(--tinta); }
+.boton.suave:hover:not(:disabled) { border-color: var(--tenue); filter: none; }
+.boton.chico { min-height: 36px; padding: 0.25rem 0.75rem; font-size: 0.9rem; }
+.solo-lector {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

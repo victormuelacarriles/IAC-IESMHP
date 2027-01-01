@@ -1,0 +1,40 @@
+{
+	admin off
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+}
+
+# CW_DIRECCIONES: las IP (o nombres) por las que se entra, separadas por comas. Ver controlweb.env
+{$CW_DIRECCIONES} {
+	# Autoridad propia, guardada en el volumen «certificados». Con 180 días el navegador no vuelve
+	# a avisar cada 12 h, que es lo que dura por defecto.
+	tls {
+		issuer internal {
+			lifetime 180d
+			sign_with_root
+		}
+	}
+
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		@fijos path /assets/*
+		header @fijos Cache-Control "public, max-age=31536000, immutable"
+		@resto not path /assets/*
+		header @resto Cache-Control no-cache
+		file_server
+	}
+}
