@@ -1,4 +1,5 @@
-"""Lo que comparten los módulos: el centro (simulado o real), las sesiones y el registro."""
+"""Lo que comparten los módulos: usuarios, equipos, sesiones y registro."""
+import asyncio
 import logging
 import os
 import sys
@@ -10,24 +11,64 @@ from .tipos import Persona
 
 logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="%(asctime)s %(message)s")
 registro = logging.getLogger("controlweb")
+RECARGA = 60                       # s entre miradas a los ficheros de datos
 
-MODO = os.environ.get("CW_MODO", "")
-if MODO != "simulacion":
-    sys.exit(f"CW_MODO={MODO!r}: de momento solo existe «simulacion».")
+_usuarios, _equipos = os.environ.get("CW_USUARIOS", ""), os.environ.get("CW_EQUIPOS", "")
+if _usuarios == "reales":
+    from .real import Directorio
+elif _usuarios == "simulados":
+    from .simulacion import Directorio
+else:
+    sys.exit(f"CW_USUARIOS={_usuarios!r}: tiene que ser «reales» o «simulados».")
+if _equipos != "simulados":
+    sys.exit(f"CW_EQUIPOS={_equipos!r}: de momento solo existen los «simulados».")
+from .simulacion import Equipos  # noqa: E402
 
-from .simulacion import Simulacion  # noqa: E402
 
-centro = Simulacion()
+def _avisa(avisos: list[str] | None):
+    if avisos is not None:
+        registro.info("DATOS leídos: %d usuarios, %d equipos", len(directorio.personas), len(directorio.equipos))
+        for a in avisos:
+            registro.warning("DATOS %s", a)
+
+
+directorio = Directorio()
+_avisa(directorio.recarga())
+maquinas = Equipos(directorio.equipos)
 sesiones = Sesiones()
 intentos = Intentos()
+# Mientras está en pruebas, solo entran estos usuarios. Vacío = todos los de la lista.
+SOLO = set(os.environ.get("CW_SOLO_USUARIOS", "").lower().split())
+
+
+async def vigila_datos():
+    """Aplica los cambios de los ficheros sin reiniciar. Si están mal, sigue con lo que tenía."""
+    ultimo = ""
+    while True:
+        await asyncio.sleep(RECARGA)
+        try:
+            avisos = directorio.recarga()
+            if avisos is not None:
+                maquinas.ajusta(directorio.equipos)
+                _avisa(avisos)
+            ultimo = ""
+        except Exception as e:
+            if str(e) != ultimo:
+                registro.error("DATOS no se pueden leer; se sigue con los anteriores: %s", e)
+            ultimo = str(e)
 
 
 def ip_de(peticion: Request) -> str:
     return peticion.client.host if peticion.client else "?"
 
 
+def persona_de(galleta: str | None) -> Persona | None:
+    """Quién es, con sus datos de ahora: si lo quitan de la lista, deja de poder entrar."""
+    return directorio.personas.get(sesiones.busca(galleta) or "")
+
+
 def identificado(peticion: Request) -> Persona:
-    persona = sesiones.busca(peticion.cookies.get(GALLETA))
+    persona = persona_de(peticion.cookies.get(GALLETA))
     if not persona:
         raise HTTPException(401, "Tienes que identificarte.")
     return persona
@@ -37,10 +78,10 @@ def aulas_de(persona: Persona) -> list[str]:
     """Un profesor maneja las aulas donde tiene equipo; un alumno, ninguna."""
     if persona.tipo != "P":
         return []
-    return list(dict.fromkeys(centro.equipos[e].aula for e in persona.equipos))
+    return list(dict.fromkeys(e.rsplit("-", 1)[0] for e in persona.equipos))
 
 
 def equipos_de(persona: Persona) -> list[str]:
     """Equipos que puede ver y encender. Todo permiso pasa por aquí."""
     aulas = aulas_de(persona)
-    return [e.id for e in centro.equipos.values() if e.id in persona.equipos or e.aula in aulas]
+    return [e.id for e in directorio.equipos.values() if e.id in persona.equipos or e.aula in aulas]

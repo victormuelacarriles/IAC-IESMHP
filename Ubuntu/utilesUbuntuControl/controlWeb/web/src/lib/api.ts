@@ -9,7 +9,7 @@ export interface Perfil {
   aulas: { id: string; equipos: Equipo[] }[];
   tiempos: { arranque: number; limite: number };
 }
-export interface Modo { modo: string; cuentas: { usuario: string; clave: string; texto: string }[] }
+export interface Modo { usuarios: 'reales' | 'simulados'; equipos: 'reales' | 'simulados'; cuentas: { usuario: string; clave: string; texto: string }[] }
 
 export class ErrorApi extends Error {
   constructor(public codigo: number, mensaje: string) {

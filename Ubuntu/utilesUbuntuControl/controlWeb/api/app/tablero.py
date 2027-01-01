@@ -36,11 +36,16 @@ class Tablero:
         self._estados = {e: (APAGADO, ahora) for e in equipos}
         self._suscripciones: set[Suscripcion] = set()
 
+    def ajusta(self, equipos):
+        """Añade los equipos nuevos y quita los que ya no están."""
+        ahora = time.time()
+        self._estados = {e: self._estados.get(e, (APAGADO, ahora)) for e in equipos}
+
     def estado(self, equipo: str) -> str:
         return self._estados[equipo][0]
 
     def pon(self, equipo: str, estado: str):
-        if self._estados[equipo][0] != estado:
+        if equipo in self._estados and self._estados[equipo][0] != estado:
             self._estados[equipo] = (estado, time.time())
             for s in self._suscripciones:
                 s.anota(equipo)
@@ -50,7 +55,7 @@ class Tablero:
         return {
             "ahora": round(time.time() * 1000),
             "equipos": {e: {"estado": self._estados[e][0], "desde": round(self._estados[e][1] * 1000)}
-                        for e in equipos},
+                        for e in equipos if e in self._estados},
         }
 
     def suscribe(self) -> Suscripcion:

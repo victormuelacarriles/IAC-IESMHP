@@ -58,10 +58,14 @@
   });
 </script>
 
-{#if modo?.modo === 'simulacion'}
+{#if modo?.equipos === 'simulados'}
   <div class="simulacion">
-    <p><strong>Simulación.</strong> Las personas y los equipos son inventados: aquí no se enciende nada de verdad.</p>
-    {#if perfil}<button onclick={reinicia}>Volver a empezar</button>{/if}
+    {#if modo.usuarios === 'simulados'}
+      <p><strong>Simulación.</strong> Las personas y los equipos son inventados: aquí no se enciende nada de verdad.</p>
+    {:else}
+      <p><strong>En pruebas.</strong> Entras con tu usuario real, pero los equipos son simulados: no se enciende nada de verdad.</p>
+    {/if}
+    {#if perfil && (perfil.profesor || modo.usuarios === 'simulados')}<button onclick={reinicia}>Volver a empezar</button>{/if}
   </div>
 {/if}
 

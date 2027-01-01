@@ -13,6 +13,10 @@ services:
       TZ: Europe/Madrid # hora del registro
     user: "10001:10001"
     read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      # La carpeta y no los ficheros: «git pull» los sustituye y dentro se seguirían viendo los viejos.
+      - /opt/IAC-IESMHP:/datos:ro
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped

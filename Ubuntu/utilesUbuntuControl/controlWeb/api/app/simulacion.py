@@ -1,13 +1,13 @@
-"""Centro inventado: personas, contraseñas y equipos. NO ENVÍA NADA A LA RED.
+"""Personas inventadas (Directorio) y equipos simulados (Equipos). NO ENVÍA NADA A LA RED.
 
-Las IP son de 192.0.2.0/24 y 198.51.100.0/24, reservadas para documentación: no existen.
+Los equipos simulados valen también con usuarios reales. Las IP inventadas son de 192.0.2.0/24 y 198.51.100.0/24, reservadas para documentación: no existen.
 """
 import asyncio
 import hmac
 import random
 
 from .tablero import APAGADO, ARRANCANDO, ENCENDIDO, FALLO, LISTO, SE_PUEDE_ENCENDER, Tablero
-from .tipos import Equipo, Persona, Tiempos
+from .tipos import Equipo, Persona, Rechazo, Tiempos
 
 CLAVE = "prueba"
 NO_ARRANCA = {"SMRD-09", "IABD-12"}
@@ -54,9 +54,8 @@ def _personas() -> list[Persona]:
     return lista
 
 
-class Simulacion:
-    nombre = "simulacion"
-    tiempos = Tiempos(arranque=18, limite=30)
+class Directorio:
+    usuarios = "simulados"
     cuentas = [
         {"usuario": "alumna", "clave": CLAVE, "texto": "Alumna"},
         {"usuario": "alumno", "clave": CLAVE, "texto": "Alumno con el equipo averiado"},
@@ -71,13 +70,29 @@ class Simulacion:
                 eq = f"{aula}-{i:02d}"
                 usuarios = tuple(p for p in self.personas.values() if eq in p.equipos)
                 self.equipos[eq] = Equipo(eq, f"{red}.{120 + i}", usuarios)
-        self.tablero = Tablero(self.equipos)
+
+    def recarga(self) -> None:
+        """Nunca cambia."""
+
+    def autentica(self, usuario: str, clave: str) -> Persona:
+        if usuario not in self.personas or not hmac.compare_digest(clave.encode(), CLAVE.encode()):
+            raise Rechazo(401, "El usuario o la contraseña no son correctos.", "contraseña", cuenta=True)
+        return self.personas[usuario]
+
+
+class Equipos:
+    nombre = "simulados"
+    tiempos = Tiempos(arranque=18, limite=30)
+
+    def __init__(self, equipos):
+        self.tablero = Tablero(equipos)
         self._tareas: dict[str, asyncio.Task] = {}
+        self._equipos = equipos
         self.reinicia()
 
-    def autentica(self, usuario: str, clave: str) -> Persona | None:
-        bien = hmac.compare_digest(clave.encode(), CLAVE.encode())
-        return self.personas.get(usuario) if bien else None
+    def ajusta(self, equipos):
+        self._equipos = equipos
+        self.tablero.ajusta(equipos)
 
     def enciende(self, equipo: str) -> bool:
         if self.tablero.estado(equipo) not in SE_PUEDE_ENCENDER:
@@ -101,5 +116,5 @@ class Simulacion:
         for t in self._tareas.values():
             t.cancel()
         self._tareas.clear()
-        for e in self.equipos:
+        for e in self._equipos:
             self.tablero.pon(e, LISTO if e in ENCENDIDOS_AL_EMPEZAR else APAGADO)

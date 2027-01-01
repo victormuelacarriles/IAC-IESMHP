@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..comun import centro, equipos_de, identificado, ip_de, registro, sesiones
+from ..comun import equipos_de, identificado, ip_de, maquinas, persona_de, registro
 from ..sesiones import GALLETA
 from ..tipos import Persona
 
@@ -23,26 +23,27 @@ async def enciende(datos: Peticion, peticion: Request, persona: Persona = Depend
     if not set(pedidos) <= set(equipos_de(persona)):
         registro.warning("ENCENDER denegado usuario=%s ip=%s", persona.usuario, ip_de(peticion))
         raise HTTPException(403, "No puedes encender alguno de esos equipos.")
-    hechos = [e for e in pedidos if centro.enciende(e)]
-    registro.info("ENCENDER usuario=%s ip=%s modo=%s equipos=%s",
-                  persona.usuario, ip_de(peticion), centro.nombre, ",".join(hechos) or "-")
+    hechos = [e for e in pedidos if maquinas.enciende(e)]
+    registro.info("ENCENDER usuario=%s ip=%s equipos(%s)=%s",
+                  persona.usuario, ip_de(peticion), maquinas.nombre, ",".join(hechos) or "-")
     return {"encendiendo": hechos}
 
 
 @rutas.get("/eventos")
 async def eventos(peticion: Request, persona: Persona = Depends(identificado)):
     galleta = peticion.cookies.get(GALLETA)
-    visibles = set(equipos_de(persona))
-    tablero = centro.tablero
+    tablero = maquinas.tablero
 
     async def emite():
         suscripcion = tablero.suscribe()
         try:
-            yield f"data: {json.dumps(tablero.foto(sorted(visibles)))}\n\n"
+            yield f"data: {json.dumps(tablero.foto(equipos_de(persona)))}\n\n"
             while True:
-                cambiados = await suscripcion.espera(LATIDO) & visibles
-                if not sesiones.busca(galleta):
+                cambiados = await suscripcion.espera(LATIDO)
+                actual = persona_de(galleta)
+                if not actual:
                     return
+                cambiados &= set(equipos_de(actual))
                 yield f"data: {json.dumps(tablero.foto(sorted(cambiados)))}\n\n" if cambiados else ": latido\n\n"
         finally:
             tablero.olvida(suscripcion)

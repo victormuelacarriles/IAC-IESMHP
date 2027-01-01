@@ -1,16 +1,27 @@
 """Entrada de la aplicación: sesión del usuario y módulos."""
+import asyncio
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .comun import aulas_de, centro, identificado, intentos, ip_de, registro, sesiones
+from .comun import (SOLO, aulas_de, directorio, identificado, intentos, ip_de, maquinas, registro, sesiones,
+                    vigila_datos)
 from .modulos import encendido
 from .sesiones import GALLETA
-from .tipos import Persona
+from .tipos import Persona, Rechazo
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def _vida(_app):
+    tarea = asyncio.create_task(vigila_datos())
+    yield
+    tarea.cancel()
+
+
+app = FastAPI(lifespan=_vida, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(encendido.rutas)
 
 
@@ -32,26 +43,26 @@ async def mismo_origen(peticion: Request, sigue):
 
 def perfil(persona: Persona) -> dict:
     def ficha(eq: str) -> dict:
-        e = centro.equipos[eq]
+        e = directorio.equipos[eq]
         return {"id": e.id, "ip": e.ip}
 
     return {
         "usuario": persona.usuario,
         "nombre": persona.nombre,
         "profesor": persona.tipo == "P",
-        "equipos": [ficha(e) for e in persona.equipos],
+        "equipos": [ficha(e) for e in persona.equipos if e in directorio.equipos],
         "aulas": [{
             "id": aula,
             "equipos": [ficha(e.id) | {"usuarios": [{"usuario": p.usuario, "nombre": p.nombre} for p in e.usuarios]}
-                        for e in centro.equipos.values() if e.aula == aula],
+                        for e in directorio.equipos.values() if e.aula == aula],
         } for aula in aulas_de(persona)],
-        "tiempos": {"arranque": centro.tiempos.arranque, "limite": centro.tiempos.limite},
+        "tiempos": {"arranque": maquinas.tiempos.arranque, "limite": maquinas.tiempos.limite},
     }
 
 
 @app.get("/api/modo")
 async def modo():
-    return {"modo": centro.nombre, "cuentas": centro.cuentas}
+    return {"usuarios": directorio.usuarios, "equipos": maquinas.nombre, "cuentas": directorio.cuentas}
 
 
 @app.get("/api/sesion")
@@ -66,19 +77,23 @@ def entra(datos: Credenciales, peticion: Request, respuesta: Response):
     ip = ip_de(peticion)
     if not usuario or not datos.clave:
         raise HTTPException(400, "Escribe tu usuario y tu contraseña.")
-    if falta := intentos.espera(usuario, ip):
+    if SOLO and usuario not in SOLO:
+        raise HTTPException(403, "Esta web está en pruebas y todavía no admite tu usuario.")
+    if falta := intentos.apunta(usuario, ip):
         minutos = -(-falta // 60)
         raise HTTPException(429, f"Demasiados intentos. Prueba otra vez dentro de {minutos} min.")
-    persona = centro.autentica(usuario, datos.clave)
-    if not persona:
-        intentos.falla(usuario, ip)
+    try:
+        persona = directorio.autentica(usuario, datos.clave)
+    except Rechazo as x:
+        if not x.cuenta:
+            intentos.borra(usuario, ip, todos=False)
         # Un usuario desconocido no se escribe: a veces es la contraseña puesta en la casilla que no es.
-        registro.warning("ENTRADA fallida usuario=%s ip=%s",
-                         usuario if usuario in centro.personas else "(desconocido)", ip)
-        raise HTTPException(401, "El usuario o la contraseña no son correctos.")
-    intentos.acierta(usuario)
+        registro.warning("ENTRADA rechazada usuario=%s ip=%s motivo=%s",
+                         usuario if usuario in directorio.personas else "(desconocido)", ip, x.motivo)
+        raise HTTPException(x.codigo, x.mensaje) from None
+    intentos.borra(usuario, ip, todos=True)
     registro.info("ENTRADA usuario=%s ip=%s", usuario, ip)
-    respuesta.set_cookie(GALLETA, sesiones.abre(persona), httponly=True, secure=True, samesite="strict", path="/")
+    respuesta.set_cookie(GALLETA, sesiones.abre(usuario), httponly=True, secure=True, samesite="strict", path="/")
     return perfil(persona)
 
 
@@ -88,7 +103,9 @@ async def sale(peticion: Request, respuesta: Response):
     respuesta.delete_cookie(GALLETA, path="/", secure=True, httponly=True, samesite="strict")
 
 
-if centro.nombre == "simulacion":
+if maquinas.nombre == "simulados":
     @app.post("/api/simulacion/reinicia", status_code=204)
     async def reinicia(persona: Persona = Depends(identificado)):
-        centro.reinicia()
+        if directorio.usuarios == "reales" and persona.tipo != "P":
+            raise HTTPException(403, "Solo un profesor puede volver a empezar la simulación.")
+        maquinas.reinicia()

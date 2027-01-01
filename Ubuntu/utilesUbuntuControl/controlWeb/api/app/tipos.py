@@ -21,6 +21,15 @@ class Equipo:
         return self.id.rsplit("-", 1)[0]
 
 
+class Rechazo(Exception):
+    """No se deja entrar. «mensaje» es para la persona; «motivo», para el registro."""
+
+    def __init__(self, codigo: int, mensaje: str, motivo: str, cuenta: bool = False):
+        super().__init__(motivo)
+        self.codigo, self.mensaje, self.motivo = codigo, mensaje, motivo
+        self.cuenta = cuenta       # cuenta como intento fallido
+
+
 @dataclass(frozen=True)
 class Tiempos:
     arranque: int                  # s que suele tardar (solo para dibujar el avance)

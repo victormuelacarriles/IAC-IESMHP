@@ -1,6 +1,6 @@
 # PLAN — Web de control de aulas (`controlWeb/`)
 
-Empezado el 2027-01-01. **Hecho: la web en simulación** (fase 1, paso 1). Cómo está montada: `CLAUDE.md`.
+Empezado el 2027-01-01. **Hecho: la web en simulación y la entrada con usuarios reales** (fase 1). Cómo está montada: `CLAUDE.md`.
 Sustituye al acceso `ssh alumno@<VM>` (`homeAlumno/EnciendeAlumno.py`). Petición original: `quequiero.txt`.
 
 ## Requisitos acordados
@@ -79,7 +79,8 @@ uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los si
 
 ### Fase 1 — Encender
 1. ✔ Web en simulación, publicada en la VM (`10.0.32.252`), donde se depura por decisión del propietario.
-2. Equipos y usuarios reales: Kerberos, `macs.csv`, `DATOS_USUARIOS`, ping, puerto 3389 y WoL.
+2. ✔ Usuarios reales: Kerberos, `macs.csv` y `DATOS_USUARIOS`. Solo entra el propietario (`CW_SOLO_USUARIOS`).
+   Equipos reales: ping, puerto 3389 y WoL, empezando por un solo equipo.
 3. `ConfiguraWeb.sh`: Docker, ajustes y arranque desde `/opt/IAC-IESMHP`.
 4. Convivencia con el SSH unas semanas; después, retirar el usuario `alumno`.
 

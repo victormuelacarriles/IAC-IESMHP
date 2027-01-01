@@ -1,8 +1,8 @@
-"""Permisos, sesión y límites.  Uso, desde api/:  CW_MODO=simulacion python -m unittest pruebas/prueba_api.py"""
+"""Permisos, sesión y límites.  Uso, desde api/:  python -m unittest pruebas/prueba_api.py"""
 import os
 import unittest
 
-os.environ.setdefault("CW_MODO", "simulacion")
+os.environ |= {"CW_USUARIOS": "simulados", "CW_EQUIPOS": "simulados", "CW_SOLO_USUARIOS": ""}
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import comun, main  # noqa: E402
@@ -15,7 +15,7 @@ class Api(unittest.TestCase):
         ctx = TestClient(main.app, base_url="https://10.0.32.252")
         self.c = ctx.__enter__()
         self.addCleanup(ctx.__exit__, None, None, None)
-        comun.centro.reinicia()
+        comun.maquinas.reinicia()
 
     def entra(self, usuario, clave="prueba"):
         return self.c.post("/api/sesion", json={"usuario": usuario, "clave": clave})
@@ -48,7 +48,7 @@ class Api(unittest.TestCase):
         self.assertNotIn("usuarios", datos["equipos"][0])
         self.assertEqual(self.enciende("SMRD-08").status_code, 403)
         self.assertEqual(self.enciende("SMRD-07", "SMRD-08").status_code, 403)
-        self.assertEqual(comun.centro.tablero.estado("SMRD-07"), "apagado")
+        self.assertEqual(comun.maquinas.tablero.estado("SMRD-07"), "apagado")
         self.assertEqual(self.enciende("SMRD-07").json(), {"encendiendo": ["SMRD-07"]})
         self.assertEqual(self.enciende("SMRD-07").json(), {"encendiendo": []})
 
@@ -74,10 +74,20 @@ class Api(unittest.TestCase):
     def test_intentos_por_ip(self):
         i = Intentos()
         for n in range(30):
-            self.assertEqual(i.espera(f"u{n}", "1"), 0)
-            i.falla(f"u{n}", "1")
-        self.assertGreater(i.espera("otro", "1"), 0)
-        self.assertEqual(i.espera("otro", "2"), 0)
+            self.assertEqual(i.apunta(f"u{n}", "1"), 0)
+        self.assertGreater(i.apunta("otro", "1"), 0)
+        self.assertEqual(i.apunta("otro", "2"), 0)
+
+    def test_intentos_acertar_y_no_contar(self):
+        i = Intentos()
+        for _ in range(FALLOS_USUARIO * 3):          # un fallo del servidor no cuenta
+            self.assertEqual(i.apunta("u", "1"), 0)
+            i.borra("u", "1", todos=False)
+        for _ in range(FALLOS_USUARIO - 1):
+            i.apunta("u", "1")
+        self.assertEqual(i.apunta("u", "1"), 0)
+        i.borra("u", "1", todos=True)                # acertar borra los anteriores
+        self.assertEqual(i.apunta("u", "1"), 0)
 
 
 if __name__ == "__main__":
