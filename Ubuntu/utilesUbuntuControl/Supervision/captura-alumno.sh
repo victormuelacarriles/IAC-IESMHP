@@ -10,7 +10,9 @@
 #  entrado por RDP (sesión gráfica sin asiento). Puede haber varios a la vez: cada uno
 #  tiene su propio proceso, y uno lento no frena al resto.
 #    - alumno en el escritorio → avisa una vez por sesión y captura;
-#    - profesor, pantalla de inicio, bloqueada o consola de texto → no captura.
+#    - profesor, pantalla de inicio, bloqueada o consola de texto → no captura;
+#    - RDP abierto desde un Live en modo RDP que ya se está capturando → tampoco: es la
+#      misma pantalla.
 #
 #  Captura sin destello con la extensión iac-captura@iesmhp.local (rol Ansible
 #  «supervision»). Sin ella, por el portal, con destello y cada <intervalo_destello> s.
@@ -18,8 +20,8 @@
 #  Guarda en <capturas>, con el esquema del modo RDP:
 #    <usuario>/Ubuntu-<IP2>/<aaaammdd>/[mini/]Ubuntu-<usuario>-<IP2>-<fecha>-<hora>.webp
 #  Deja en «estado» una línea «usuario|estado|detalle|login|sitio» por persona (sitio:
-#  local o RDP), o «|nadie|||». El profesor da señales de vida tocando su fichero en
-#  «profes/»: si ninguno lo hace en <sin_profesor> s, termina.
+#  local o RDP), o «|nadie|||». El profesor da señales de vida escribiendo su fichero
+#  en «profes/» (dentro, las IP de esos Live): si ninguno lo hace en <sin_profesor> s, termina.
 #
 #  Uso: captura-alumno.sh <IP2> <capturas> <intervalo> <intervalo_destello> <sin_profesor>
 #  Solo anota en el journal los cambios:  journalctl -u iac-supervision
@@ -68,6 +70,22 @@ sesiones() {
 SESION=""; LOGIN=""; UID_AL=""; SITIO=""; TIPO_SESION=""; BLOQUEADA=""; ENTORNO=()
 mi_sesion() {
     read -r _ SESION _ SITIO TIPO_SESION BLOQUEADA LOGIN < <(sesiones | awk -v u="$UID_AL" '$3 == u')
+}
+# IP desde la que se ve ahora la sesión RDP: la conexión abierta, que tras iniciar sesión es de un
+# proceso del alumno, o, si no la hay, la que la inició.
+origen_rdp() {
+    local linea
+    while read -r linea; do
+        [[ "$linea" =~ pid=([0-9]+) && "$(stat -c %u "/proc/${BASH_REMATCH[1]}" 2>/dev/null)" == "$UID_AL" ]] || continue
+        awk '{print $4}' <<< "$linea" | sed -E 's/:[0-9]+$//; s/[][]//g; s/^::ffff://'
+        return
+    done < <(ss -Htnp state established '( sport = :3389 )' 2>/dev/null)
+    loginctl show-session "$SESION" -p RemoteHost --value 2>/dev/null | sed 's/^::ffff://'
+}
+desde_modordp() {
+    local ip
+    [[ "$SITIO" == RDP ]] && ip="$(origen_rdp)" && [[ -n "$ip" ]] \
+        && cat "$D"/profes/* 2>/dev/null | tr ' ' '\n' | grep -xF -- "$ip" >/dev/null
 }
 # USUARIO y TIPO (P/A) según EnciendeAlumno.py. Quien no esté en la lista cuenta como alumno.
 identifica() {
@@ -193,6 +211,7 @@ ronda() {   # falla cuando la persona ya no está
         ACTUAL="$SESION"; identifica
     fi
     [[ "$TIPO" != P ]] || { estado profesor; return 0; }
+    if desde_modordp; then deja_alumno; estado modordp; return 0; fi
     (( EUID == 0 || EUID == UID_AL )) || { estado otro; return 0; }
     [[ "$TIPO_SESION" != tty ]] || { estado texto; return 0; }
     [[ "$BLOQUEADA" != yes ]] || { estado bloqueada; return 0; }

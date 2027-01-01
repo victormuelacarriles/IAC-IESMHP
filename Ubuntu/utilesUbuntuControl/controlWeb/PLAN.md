@@ -21,7 +21,8 @@ Propuesta del 2027-01-01, **pendiente de visto bueno**. Todavía no hay código.
 | Puertos 80 y 443 | Libres. En uso: 22, 111, 3128 (apt-cacher-ng) | Sin conflictos |
 | Recursos | 2 CPU, 3,3 GB de RAM | Basta para la web; justo para un Zabbix |
 | Disco `/` | 27 GB, 17 GB libres (ampliado el 2027-01-01 con lo que quedaba en `ubuntu-vg`) | Suficiente; para más, agrandar antes `sda` en TrueNAS |
-| Docker | No instalado. En Ubuntu: `docker.io` 29.1.3 y `docker-compose-v2` 2.40.3 | Se instala con apt |
+| Docker | Instalado el 2027-01-01: `docker.io` 29.1.3, `docker-compose-v2` 2.40.3 y `docker-buildx`, con `--no-install-recommends` (evita `ubuntu-fan`, que monta redes) | Solo hay redes `host` y `none` |
+| Pruebas | `/opt/controlWeb-dev` (root, 0750). No usar `/opt/IAC-IESMHP`: `Reclona-IAC-IESMHP.sh` lo vacía | El original está en el repo |
 | `EnciendeAlumno.py` | El de `/home/alumno` es igual que el del repo | La web lee el del repo |
 | SSH de `alumno` | `ForceCommand` + `DisableForwarding yes` | Sin túneles: puede convivir con la web |
 
@@ -51,7 +52,8 @@ uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los si
 - **Red del host** (`network_mode: host`) en los contenedores. Con la red propia de Docker, el WoL no
   sale como broadcast a las aulas y se pierde la IP real del cliente.
 - **Docker no debe convertir la VM en router** entre las VLAN 32 y 72. `daemon.json`: `ip-forward`,
-  `iptables` e `ip6tables` a `false`, y `bridge: none`. La imagen se construye con `network: host`.
+  `iptables` e `ip6tables` a `false`, y `bridge: none` (ya puesto, escrito antes de instalar). El aviso
+  «IPv4 forwarding is disabled» de `docker info` es lo que se busca. La imagen se construye con `network: host`.
 - **Montar la carpeta `/opt/IAC-IESMHP`** en solo lectura, no los ficheros sueltos: `git pull` los
   sustituye y el contenedor seguiría viendo los antiguos.
 - **Estado por ping y 3389, no por el 22**: el sshd penaliza a la IP que conecta sin identificarse, y

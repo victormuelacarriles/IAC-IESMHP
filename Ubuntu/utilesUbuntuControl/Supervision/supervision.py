@@ -15,6 +15,9 @@
 #  En un equipo puede haber varias personas (una sentada y otras por RDP). El del profesor
 #  se trata como los demás; a quien lanza esto no se le captura en él.
 #
+#  La sesión RDP que un alumno abre desde un Live en modo RDP no se captura: ya se ve en la
+#  pantalla del Live. A cada equipo se le dicen las IP de los Live que se están capturando.
+#
 #  El visor se sirve en http://127.0.0.1 (clase Web) para poder mandar mensajes desde él: una
 #  página abierta como fichero no puede. Solo atiende a este usuario, porque en este equipo
 #  puede haber alumnos por RDP. En el del alumno los muestra mensaje-alumno.py.
@@ -77,9 +80,10 @@ export LC_ALL=C
 if [ "$(id -u)" = 0 ]; then R=/run; B={shlex.quote(CAPTURAS_ALUMNO)}; U=
 else R="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"; B="$HOME/.local/state/iac-capturas"; U=--user; fi
 D="$R/iac-supervision"; M="$R/iac-mensajes"
+vivo() {{ echo "$lives" > "$D/.$profe" && mv -f "$D/.$profe" "$D/profes/$profe"; }}
 """
 REMOTO = recogida.MANDA + SITIO + r"""
-modo="$1"; cuantas="$2"; edad="$3"; profe="$4"; sin_profesor="$5"; pendientes="$6"
+modo="$1"; cuantas="$2"; edad="$3"; profe="$4"; sin_profesor="$5"; pendientes="$6"; lives="$7"
 exec 3<&0
 mensajes() { for i in $pendientes; do for f in "$i.leido" "$i.fallo"; do [ ! -e "$M/$f" ] || echo "IAC|mensaje|$f"; done; done; }
 if [ -d /run/iac-modordp ]; then
@@ -102,7 +106,7 @@ elif [ "$modo" = borra ]; then
     exit 0
 fi
 if activo; then
-    [ "$modo" = cierra ] || touch "$D/profes/$profe"
+    [ "$modo" = cierra ] || vivo
     echo 'IAC|activo'; mensajes
     printf '%s\nIAC|fin\n' "$(cat "$D/estado" 2>/dev/null || echo '||||')"
 else
@@ -113,10 +117,10 @@ cd "$B" 2>/dev/null && manda "$cuantas" -newermt "@$(( $(date +%s) - edad ))"
 """
 # Recibe por la entrada un tar.gz con el agente y lo arranca.
 LANZA = SITIO + r"""
-profe="$1"; ip2="$2"; intervalo="$3"; destello="$4"; sin_profesor="$5"
+profe="$1"; ip2="$2"; intervalo="$3"; destello="$4"; sin_profesor="$5"; lives="$6"
 umask 022
 mkdir -p "$D" && tar -xzf - -C "$D" --no-same-owner && chmod 600 "$D/usuarios" || exit 1
-mkdir -pm 700 "$D/profes" && touch "$D/profes/$profe" || exit 1
+mkdir -pm 700 "$D/profes" && vivo || exit 1
 exec systemd-run $U --quiet --collect --unit=iac-supervision -p Nice=10 -p TimeoutStopSec=15 \
     bash "$D/captura-alumno.sh" "$ip2" "$B" "$intervalo" "$destello" "$sin_profesor"
 """
@@ -133,7 +137,9 @@ exec systemd-run $U --quiet --collect --unit="iac-mensaje-$id" -p RuntimeMaxSec=
 ESTADOS = {"ok": ("OK", "v"), "destello": ("OK, con destello", "a"), "bloqueada": ("pantalla bloqueada", "a"),
            "texto": ("en consola de texto: no se captura", "r"), "fallo": ("NO SE CAPTURA", "r"),
            "otro": ("NO ACCEDE a su cuenta", "r"), "": ("arrancando la captura…", "a")}
-SIN_MENSAJES = {"profesor", "nadie", "libre", "otro", "texto"}    # estados en los que no se le puede mandar
+APARTE = {"profesor": "profesor", "nadie": "sin sesión", "libre": "sin identificar",      # no van en la tabla
+          "modordp": "no se captura: ya se ve en su modo RDP"}
+SIN_MENSAJES = {*APARTE, "otro", "texto"}    # estados en los que no se le puede mandar
 COLOR = {"v": "\x1b[32m", "a": "\x1b[33m", "r": "\x1b[1;31m", "t": "\x1b[2m"}
 
 
@@ -431,13 +437,20 @@ class Supervision:
         cuantas = 0 if self.sin_sitio else recogida.POR_VUELTA
         error = None
         try:
-            error = self.entra(equipo, cuenta, REMOTO, [modo, cuantas, self.edad(), PROFESOR, SIN_PROFESOR, " ".join(pendientes)],
+            error = self.entra(equipo, cuenta, REMOTO, [modo, cuantas, self.edad(), PROFESOR, SIN_PROFESOR, " ".join(pendientes),
+                                                         self.en_modordp()],
                                equipo.lista(), usa)
         except (OSError, tarfile.TarError, ValueError):
             pass                     # corte a medias: se sigue en la próxima vuelta
         if respuesta:
             return respuesta[0]
         return "rechazado" if error and re.search(r"Permission denied|authentication failures", error) else "caido"
+
+    def en_modordp(self):
+        """IP de los Live de alumnos de los que están llegando capturas."""
+        return " ".join(e.ip for e in list(self.equipos.values()) if e.clase == "live" and e.reciente() and any(
+            s.estado == "ok" and (self.sin_sitio or time.time() - self.recolector.vistas.get(e.clave(s), 0)
+                                  < recogida.SIN_NOTICIAS) for s in e.sesiones))
 
     def lanza(self, equipo, cuenta):
         login = cuenta.split("@")[0].lower()
@@ -451,7 +464,7 @@ class Supervision:
         with contextlib.suppress(OSError):
             error = self.entra(equipo, cuenta, LANZA,
                                [PROFESOR, corta(equipo.ip), VAR["CAPTURAS_LOCAL_INTERVALO"], VAR["CAPTURAS_INTERVALO"],
-                                SIN_PROFESOR], paquete, lambda proceso: False)
+                                SIN_PROFESOR, self.en_modordp()], paquete, lambda proceso: False)
         if error:
             equipo.sesiones = [Sesion(estado="fallo", detalle=limpia(error.splitlines()[-1]))]
             self.anota(f"{equipo.nombre}: no arranca la captura: {error}")
@@ -557,7 +570,7 @@ class Supervision:
             if len(equipo.recibidas) == antes or self.sin_sitio:
                 if clase == "parado":
                     with contextlib.suppress(OSError):
-                        self.entra(equipo, equipo.cuenta, REMOTO, ["borra", 0, 0, PROFESOR, 0, ""], equipo.lista(), lambda p: False)
+                        self.entra(equipo, equipo.cuenta, REMOTO, ["borra", 0, 0, PROFESOR, 0, "", ""], equipo.lista(), lambda p: False)
                 return None
         return "quedan capturas por traer"
 
@@ -599,7 +612,7 @@ class Supervision:
         if not e.contacto:
             return []
         return [self.fila(e, s) for s in e.sesiones
-                if s.estado not in ("profesor", "nadie", "libre") and (s.usuario or e.reciente())]
+                if s.estado not in APARTE and (s.usuario or e.reciente())]
 
     def fila(self, e, s):
         vista = self.recolector.vistas.get(e.clave(s))
@@ -639,6 +652,8 @@ class Supervision:
                 salida.append(f"{titulo} ({len(elegidos)}): {', '.join(elegidos)}")
         resumen("Sin sesión", [e.nombre for e in equipos if e.clase == "instalado" and "nadie" in e.estados() and e.reciente()])
         resumen("Modo RDP, sin identificar", [e.ip for e in equipos if e.clase == "live" and "libre" in e.estados() and e.reciente()])
+        resumen("Ya se ven en su modo RDP", [f"{s.usuario} ({e.nombre})" for e in equipos if e.reciente()
+                                             for s in e.sesiones if s.estado == "modordp"])
         resumen("Profesores", [f"{s.usuario} ({e.nombre or e.ip})" for e in equipos if e.reciente()
                                for s in e.sesiones if s.estado == "profesor"])
         resumen("Apagados", [e.nombre for e in equipos if e.nombre and not e.saludo and not e.reciente()
@@ -656,8 +671,7 @@ class Supervision:
         for e in list(self.equipos.values()):          # los cambios, al log
             dicho = {f[1]: f[5] for f in self.filas(e)}
             if e.reciente():
-                dicho |= {s.usuario: "sin sesión" if s.estado == "nadie" else s.estado for s in e.sesiones
-                          if s.estado in ("profesor", "nadie", "libre")}
+                dicho |= {s.usuario: APARTE[s.estado] for s in e.sesiones if s.estado in APARTE}
                 dicho |= {u: "ya no está" for u in e.dicho if u and u not in dicho and not e.rechaza}
             for usuario, texto in dicho.items():
                 if e.dicho.get(usuario) != texto:
@@ -675,6 +689,9 @@ class Supervision:
 
     # ── Bucle principal ──────────────────────────────────────────────────────
     def escribe_datos(self):
+        # Lo que se capturara de ellos antes de conocer su Live sale solo en la copia final.
+        self.recolector.ocultas = set() if self.fin.is_set() else {
+            e.clave(s) for e in list(self.equipos.values()) for s in e.sesiones if s.estado == "modordp"}
         try:
             self.recolector.escribe_datos()
         except OSError as error:

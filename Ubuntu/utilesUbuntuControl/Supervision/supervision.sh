@@ -22,7 +22,8 @@
 #    - Busca en la red del aula los equipos encendidos, y sigue buscando mientras dura.
 #    - Ubuntu instalado, también este: avisa a cada alumno, sentado o conectado por RDP,
 #      arranca la captura (una cada 5 s) y la trae. No captura a profesores.
-#    - Live en modo RDP: ya captura él solo; aquí solo se traen.
+#    - Live en modo RDP: ya captura él solo; aquí solo se traen. El equipo al que se conecta
+#      el alumno desde él no se captura: sería la misma pantalla dos veces.
 #    - Mosaico: abre la dirección http://127.0.0.1:… que sale arriba (Ctrl+clic). Con «Mensaje»
 #      mandas un aviso a la pantalla de los alumnos marcados y ves quién lo ha leído.
 #    - Todo se guarda en Escritorio/Capturas/<fecha>-<aula>/. Al terminar, se ve abriendo

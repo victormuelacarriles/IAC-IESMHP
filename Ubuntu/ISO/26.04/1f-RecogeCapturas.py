@@ -123,6 +123,7 @@ class Recolector:
         self.usuarios = usuarios       # lo que da usuarios_centro()
         self.equipos = equipos or {}   # IP corta → nombre del equipo, si es un Ubuntu instalado
         self.vistas = {}               # (usuario, prefijo, IP corta) → cuándo (reloj de este equipo) llegó la última
+        self.ocultas = set()           # como las claves de vistas: no salen en el visor
         self.aviso_espacio = False
         (self.destino / "visor").mkdir(parents=True, exist_ok=True)
 
@@ -171,7 +172,7 @@ class Recolector:
                 for horas in grupos.values():
                     horas.sort()
                     horas[1:] = [b - a for a, b in zip(horas, horas[1:])]
-                if grupos:
+                if grupos and (carpeta.name, prefijo, ip_corta) not in self.ocultas:
                     lista.append({"u": carpeta.name, "p": prefijo, "i": ip_corta,
                                   "e": "" if prefijo == "ModoRdp" else self.equipos.get(ip_corta, ""),
                                   "n": self.usuarios.get(carpeta.name.lower(), ("", ""))[1],

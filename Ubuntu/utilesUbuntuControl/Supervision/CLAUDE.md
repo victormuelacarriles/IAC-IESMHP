@@ -32,8 +32,11 @@ Reutiliza, sin copiarlos, `1f-RecogeCapturas.py` (clase `Recolector`), `1f-Visor
   activa de `seat0`) y los conectados por RDP, que salen como `IABD-16 (RDP)`. Cada uno tiene su
   proceso en el agente. Nunca a profesores (tipo `P` en `EnciendeAlumno.py`) ni, en su propio
   equipo, a quien lanza la supervisión; tampoco pantallas bloqueadas, consola ni sesiones SSH.
-- Un alumno en un Live en modo RDP conectado a un equipo del aula sale **dos veces**: la pantalla
-  del Live y la del equipo remoto.
+- La sesión RDP que un alumno abre **desde un Live en modo RDP no se captura**: ya se ve en la
+  pantalla del Live. Sale en «Ya se ven en su modo RDP». Se sabe por la IP de origen (la conexión al
+  3389 o, si no la hay, `RemoteHost` de `loginctl`), no por el usuario: si abre su sesión desde otro
+  sitio, sí se captura. Si el Live deja de mandar capturas 60 s, también. Solo con Live de la red
+  del aula que se supervisa. Lo que se capturara antes de conocer el Live solo se ve en la copia final.
 - Entra como **root**. Si no puede, prueba las cuentas de los alumnos de ese equipo; en ese
   caso el alumno podría parar la captura (se vería el hueco), el Monitor cuenta esa
   sesión SSH como suya y, si hay varios alumnos en el equipo, solo se captura a uno.
@@ -78,8 +81,8 @@ misma carpeta y trae lo que falta. Marca de sesión sin cerrar: `visor/en-curso`
 
 ## Pendiente
 
-- **Mensajes**: probados solo con simulacros. Falta ver el aviso en GNOME real: por RDP, en local y en
-  un Live con Remmina a pantalla completa.
+- **Mensajes**: vistos en real en un Live (leído) y por RDP. Falta un Live con Remmina a pantalla
+  completa y la pantalla bloqueada.
 - **RDP desconectado sin cerrar sesión**: sin comprobar qué da GNOME (pantalla bloqueada, fallo o
   la última imagen). Si no da imagen, sale «NO SE CAPTURA: no da imagen».
 - **Windows 11** (profesor y alumno): otra tanda. Hoy sale como «Windows: todavía no».
