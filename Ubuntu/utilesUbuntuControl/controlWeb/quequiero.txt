@@ -1,0 +1,8 @@
+En esta carpeta quiero crear un sistema web que sustituya al método actual de gestión de los equipos. 
+
+Ahora mismo nos conectamos por ssh a 10.0.32.252 (o 10.0.72.252....)con el usuario alumno, y nos pregunta por nuestras credenciales del dominio. 
+
+Si son válidas chequea nuestro equipo asociado y lo enciende si se lo pedimos. Si somos profesores nos permite encender nuestros aulas. 
+
+
+Quiero que eso sea web. Planifica primero y proponme el sistema completo. 
