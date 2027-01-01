@@ -1,10 +1,11 @@
 <script lang="ts">
-  import type { Ficha, Perfil } from '../../lib/api';
+  import type { Ficha } from '../../lib/api';
   import { avisos, enciende } from '../../lib/avisos.svelte';
   import { sePuedeEncender, vivo } from '../../lib/vivo.svelte';
   import Pantalla from './Pantalla.svelte';
 
-  let { equipo, tiempos, compacto = false }: { equipo: Ficha; tiempos: Perfil['tiempos']; compacto?: boolean } = $props();
+  let { equipo, compacto = false }: { equipo: Ficha; compacto?: boolean } = $props();
+  const tiempos = $derived(equipo.tiempos);
   let pidiendo = $state(false);
   const estado = $derived(vivo.de(equipo.id));
   const limite = $derived(tiempos.limite < 120 ? `${tiempos.limite} segundos` : `${Math.round(tiempos.limite / 60)} minutos`);

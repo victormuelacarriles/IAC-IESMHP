@@ -16,12 +16,14 @@
       e enviando, enviado, leido o fallo · d detalle · t cuándo · x el texto
     POST mensaje  {texto, para: [clave]} → lo mismo
 
-  datos.js:  datos({generado, alumnos: [{u, p, i, e, n, v, g: [{d, x, t}]}]})
+  datos.js:  datos({generado, alumnos: [{u, p, i, e, n, v, g: [{d, x, t}], q: [[d, desde, dura]]}]})
     Uno por usuario y equipo: el mismo usuario puede estar en varios a la vez.
     u usuario · p ModoRdp o Ubuntu (instalado) · i IP corta del equipo · e nombre del
     equipo, si es un Ubuntu instalado · n nombre · v hora de la última recogida ·
     g grupos de capturas: d día aaaammdd · x extensión · t segundos del día: el
     primero y, después, lo que pasa entre una y la siguiente.
+    q ratos en que la pantalla siguió igual (segundos del día, segundos). Las capturas
+    repetidas no se guardan; de un cambio diminuto, como el reloj, hay una por minuto.
 ============================================================================= -->
 <html lang="es">
 <head>
@@ -73,6 +75,7 @@
   .pie time { font-variant-numeric:tabular-nums; }
   .pie span { grid-column:1/-1; color:var(--tenue); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .parado .pie time { color:var(--aviso); }
+  .pie i { grid-column:1/-1; color:var(--tenue); font-size:13px; }
   .pie em { grid-column:1/-1; color:var(--acento); font-size:13px; font-style:normal; overflow-wrap:anywhere; }
   .pie em.leido { color:var(--vivo); } .pie em.fallo { color:var(--aviso); }
   button:disabled { opacity:.5; cursor:default; border-color:var(--borde); }
@@ -142,7 +145,7 @@
 <footer>
   <div id="reloj">--:--:--</div>
   <div class="linea">
-    <canvas id="huella" height="14" aria-hidden="true"></canvas>
+    <canvas id="huella" height="14" aria-hidden="true" title="Franja alta: la pantalla cambia. Línea fina: sin cambios. Vacío: sin capturas."></canvas>
     <input type="range" id="tiempo" min="0" max="0" value="0" step="1" aria-label="Momento que se muestra">
     <div class="extremos"><span id="desde"></span><span id="hasta"></span></div>
   </div>
@@ -174,9 +177,10 @@
 <script>
 "use strict";
 const CADA = 10;          // segundos entre lecturas de datos.js
-const PARADO = 40;        // sin capturas durante estos segundos: se marca al alumno
+const PARADO = 40;        // sin saber de su pantalla durante estos segundos: se marca al alumno
+const QUIETO = 60;        // sin cambios durante estos segundos: se dice en la tarjeta
 const $ = id => document.getElementById(id);
-const alumnos = new Map();   // «usuario|prefijo|IP corta» → {nombre, visto, h: [horas], f: [rutas], tarjeta, fila...}
+const alumnos = new Map();   // «usuario|prefijo|IP corta» → {nombre, visto, h: [horas], f: [rutas], q: [[desde, hasta]] sin cambios, tarjeta, fila...}
 const ocultos = new Set();   // claves sin marcar en el selector; quien llega nuevo se ve
 let inicio = 0, fin = 0;     // primera y última captura del aula (segundos)
 let ahora = 0;               // momento que se muestra
@@ -196,6 +200,16 @@ function indice(a, t) {
   let bajo = 0, alto = a.h.length;
   while (bajo < alto) { const m = (bajo + alto) >> 1; if (a.h[m] <= t) bajo = m + 1; else alto = m; }
   return bajo - 1;
+}
+
+// Rato sin cambios en el que cae el momento t (o que acaba de terminar), o undefined.
+const rato = (a, t) => a.q.findLast(([desde, hasta]) => desde <= t && t <= hasta + CADA);
+// Último momento, hasta t, en que se sabe cómo estaba su pantalla.
+const sabido = (a, i, t) => Math.max(a.h[i], ...a.q.filter(([desde]) => desde <= t).map(([, hasta]) => Math.min(hasta, t)));
+function sinCambios(a, i) {   // «Sin cambios desde…», o nada
+  if (i < 0 || estaParado(a, i)) return "";
+  const t = sabido(a, i, ahora), r = rato(a, t);
+  return r && t - r[0] >= QUIETO ? `Sin cambios desde ${hora(r[0]).slice(0, 5)}` : "";
 }
 
 // La llama visor/datos.js al cargarse.
@@ -223,6 +237,10 @@ window.datos = function (d) {
         todas.push([dia.getTime() / 1000, [carpeta, nombre, g.x]]);
       }
     }
+    a.q = (x.q ?? []).map(([d, desde, dura]) => {
+      const t = new Date(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), 0, 0, desde).getTime() / 1000;
+      return [t, t + dura];
+    });
     todas.sort((p, q) => p[0] - q[0]);
     for (const [h, f] of todas) { a.h.push(h); a.f.push(f); }
   }
@@ -237,7 +255,7 @@ window.datos = function (d) {
   const conDatos = [...alumnos.values()].filter(a => a.h.length);
   if (conDatos.length) {
     inicio = Math.min(...conDatos.map(a => a.h[0]));
-    fin = Math.max(...conDatos.map(a => a.h[a.h.length - 1]));
+    fin = Math.max(...conDatos.map(a => sabido(a, a.h.length - 1, Infinity)));
   }
   if (siguiendo || ahora < inicio) ahora = siguiendo ? fin : inicio;
   $("tiempo").min = inicio; $("tiempo").max = fin;
@@ -255,12 +273,12 @@ function nuevo(clave, usuario, ip) {
   const t = document.createElement("button");
   t.className = "alumno";
   t.innerHTML = '<div class="pantalla"><span></span><img alt="" hidden></div>' +
-                '<div class="pie"><b></b><time></time><span></span><em hidden></em></div>';
+                '<div class="pie"><b></b><time></time><span></span><i hidden></i><em hidden></em></div>';
   const fila = document.createElement("li");
   fila.innerHTML = '<label><input type="checkbox"><b></b><span></span></label>';
   const a = {clave, usuario, ip, equipo: "", tarjeta: t, fila, marca: fila.querySelector("input"),
              rotulos: [t.querySelector("b"), fila.querySelector("b")], img: t.querySelector("img"), hueco: t.querySelector(".pantalla span"),
-             reloj: t.querySelector("time"), rotulo: t.querySelector(".pie span"), mensaje: t.querySelector("em"), h: [], f: [], ruta: ""};
+             reloj: t.querySelector("time"), rotulo: t.querySelector(".pie span"), mensaje: t.querySelector("em"), quieto: t.querySelector("i"), h: [], f: [], q: [], ruta: ""};
   t.addEventListener("click", () => abre(a));
   a.marca.addEventListener("change", () => { ocultos[a.marca.checked ? "delete" : "add"](clave); huella(); pinta(); });
   alumnos.set(clave, a);
@@ -293,7 +311,7 @@ const mini = ([c, n]) => `${c}mini/${n}.webp`;
 // con la hora de la propia captura.
 const estaParado = (a, i) => siguiendo
   ? !grabacion && generado - a.visto > PARADO
-  : ahora - a.h[i] > PARADO;
+  : ahora - sabido(a, i, ahora) > PARADO;
 
 function pinta() {
   const elegidos = visibles();
@@ -310,6 +328,7 @@ function pinta() {
     a.tarjeta.classList.toggle("parado", parado);
     a.rotulo.textContent = a.nombre || "\u00a0";
     a.reloj.textContent = i < 0 ? "" : hora(a.h[i]);
+    a.quieto.textContent = sinCambios(a, i); a.quieto.hidden = !a.quieto.textContent;
     a.reloj.title = parado ? "Sin capturas desde esta hora" : "";
     if (i < 0) { quita(a.img); a.hueco.textContent = "Aún no conectado"; }
     else { a.hueco.textContent = ""; if (!abierto && visible) muestra(a.img, [mini(a.f[i]), entera(a.f[i])]); }
@@ -326,7 +345,7 @@ function pinta() {
   if (abierto) {
     const i = indice(abierto, ahora), img = $("grande").querySelector("img");
     $("quien").replaceChildren(...conEquipo(abierto), pequeno(
-      ["", abierto.nombre, i < 0 ? "" : hora(abierto.h[i]) + (estaParado(abierto, i) ? " (sin capturas desde entonces)" : ""), textoMensaje(abierto)].filter((x, n) => !n || x).join(" · ")));
+      ["", abierto.nombre, i < 0 ? "" : hora(abierto.h[i]) + (estaParado(abierto, i) ? " (sin capturas desde entonces)" : ""), sinCambios(abierto, i), textoMensaje(abierto)].filter((x, n) => !n || x).join(" · ")));
     $("grande").querySelector("span").textContent = i < 0 ? "Aún no conectado" : "";
     if (i < 0) quita(img); else muestra(img, [entera(abierto.f[i])]);
     $("previa").disabled = i <= 0;
@@ -412,6 +431,7 @@ const sinDatos = () => /^\/run\/(user\/\d+|flatpak)\/doc\//.test(location.pathna
     "y abre el index.html que hay dentro.";
 
 // Franja sobre la barra: cuándo hay capturas (del alumno abierto, o cuántos de los marcados).
+// Los ratos sin cambios, con una línea fina.
 function huella() {
   const c = $("huella"), ancho = c.width = c.clientWidth || 1, g = c.getContext("2d");
   const lista = abierto ? [abierto] : visibles();
@@ -420,9 +440,12 @@ function huella() {
   g.globalAlpha = Math.max(0.12, 0.9 / Math.max(1, lista.length));
   for (const a of lista) {
     let desde = null, previa = null;
-    const tramo = () => { const x = (desde - inicio) / total * ancho;
-      g.fillRect(x, 3, Math.max(1, (previa - desde) / total * ancho), 8); };
+    const raya = (t, t2, y, alto) => g.fillRect((t - inicio) / total * ancho, y, Math.max(1, (t2 - t) / total * ancho), alto);
+    const tramo = () => raya(desde, previa, 3, 8);
+    const quietos = a.q.filter(([t, t2]) => t2 - t >= QUIETO);
+    for (const [t, t2] of quietos) raya(t, t2, 6, 2);
     for (const h of a.h) {
+      if (quietos.some(([t, t2]) => t < h && h <= t2)) continue;
       if (desde === null) desde = h; else if (h - previa > PARADO) { tramo(); desde = h; }
       previa = h;
     }

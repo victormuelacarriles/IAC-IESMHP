@@ -13,16 +13,16 @@ logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="%(asctime)s %
 registro = logging.getLogger("controlweb")
 RECARGA = 60                       # s entre miradas a los ficheros de datos
 
-_usuarios, _equipos = os.environ.get("CW_USUARIOS", ""), os.environ.get("CW_EQUIPOS", "")
+_usuarios, _reales = os.environ.get("CW_USUARIOS", ""), os.environ.get("CW_EQUIPOS_REALES", "")
 if _usuarios == "reales":
     from .real import Directorio
 elif _usuarios == "simulados":
     from .simulacion import Directorio
 else:
     sys.exit(f"CW_USUARIOS={_usuarios!r}: tiene que ser «reales» o «simulados».")
-if _equipos != "simulados":
-    sys.exit(f"CW_EQUIPOS={_equipos!r}: de momento solo existen los «simulados».")
-from .simulacion import Equipos  # noqa: E402
+if _reales and _usuarios != "reales":
+    sys.exit("CW_EQUIPOS_REALES necesita CW_USUARIOS=reales: nadie debe encender equipos con una cuenta inventada.")
+from .maquinas import Maquinas  # noqa: E402
 
 
 def _avisa(avisos: list[str] | None):
@@ -34,7 +34,8 @@ def _avisa(avisos: list[str] | None):
 
 directorio = Directorio()
 _avisa(directorio.recarga())
-maquinas = Equipos(directorio.equipos)
+maquinas = Maquinas(directorio.equipos, _reales)
+registro.info("EQUIPOS reales: %s", " ".join(maquinas.reales) or "ninguno")
 sesiones = Sesiones()
 intentos = Intentos()
 # Mientras está en pruebas, solo entran estos usuarios. Vacío = todos los de la lista.

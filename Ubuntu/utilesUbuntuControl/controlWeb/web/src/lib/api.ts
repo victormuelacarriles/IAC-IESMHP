@@ -1,5 +1,6 @@
 export type Estado = 'apagado' | 'arrancando' | 'encendido' | 'listo' | 'fallo';
-export interface Ficha { id: string; ip: string }
+export interface Tiempos { arranque: number; limite: number }
+export interface Ficha { id: string; ip: string; real: boolean; tiempos: Tiempos }
 export interface Equipo extends Ficha { usuarios: { usuario: string; nombre: string }[] }
 export interface Perfil {
   usuario: string;
@@ -7,9 +8,8 @@ export interface Perfil {
   profesor: boolean;
   equipos: Ficha[];
   aulas: { id: string; equipos: Equipo[] }[];
-  tiempos: { arranque: number; limite: number };
 }
-export interface Modo { usuarios: 'reales' | 'simulados'; equipos: 'reales' | 'simulados'; cuentas: { usuario: string; clave: string; texto: string }[] }
+export interface Modo { usuarios: 'reales' | 'simulados'; simulados: boolean; reales: string[]; cuentas: { usuario: string; clave: string; texto: string }[] }
 
 export class ErrorApi extends Error {
   constructor(public codigo: number, mensaje: string) {

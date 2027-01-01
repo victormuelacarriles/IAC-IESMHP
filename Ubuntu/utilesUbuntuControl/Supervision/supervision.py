@@ -102,7 +102,9 @@ if [ "$modo" = cierra ]; then
         || systemctl $U stop iac-supervision 2>/dev/null
 elif [ "$modo" = borra ]; then
     activo || { cd "$B" 2>/dev/null && gzip -dc <&3 | tr '\n' '\0' | xargs -0r rm -f -- \
-        && find . -mindepth 1 -type d -empty -delete; }
+        && find . -type f -name sin_cambios.txt | while read -r f; do
+               [ -n "$(find "${f%/*}" -type f -name 'Ubuntu-*' | head -n1)" ] || rm -f -- "$f"
+           done; find . -mindepth 1 -type d -empty -delete; }
     exit 0
 fi
 if activo; then

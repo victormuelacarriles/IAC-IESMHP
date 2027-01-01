@@ -9,7 +9,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[5]
 os.environ |= {
-    "CW_USUARIOS": "reales", "CW_EQUIPOS": "simulados", "CW_SOLO_USUARIOS": "vmuela smrv30",
+    "CW_USUARIOS": "reales", "CW_EQUIPOS_REALES": "", "CW_SOLO_USUARIOS": "vmuela smrv30",
     "CW_DATOS": str(REPO), "CW_AULAS": "SMRD=10.0.32 IABD=10.0.72", "CW_REINO": "IESMHP.LOCAL",
     "CW_KDC": "192.0.2.1 192.0.2.2", "CW_KRB5": str(Path(tempfile.mkdtemp()) / "krb5.conf"),
 }
@@ -33,7 +33,7 @@ class Real(unittest.TestCase):
     def test_ficheros_del_repositorio(self):
         d = comun.directorio
         self.assertEqual(len(d.equipos), 40)
-        self.assertEqual(d.equipos["SMRD-07"].ip, "10.0.32.127")
+        self.assertEqual((d.equipos["IABD-05"].ip, d.equipos["IABD-05"].mac), ("10.0.72.125", "d8:bb:c1:38:93:b1"))
         self.assertEqual(d.personas["vmuela"].equipos, ("SMRD-18", "IABD-16"))
         self.assertEqual(d.personas["vmuela"].tipo, "P")
         self.assertEqual(d.personas["smrv30"].tipo, "A")
@@ -41,7 +41,7 @@ class Real(unittest.TestCase):
         self.assertIsNone(d.recarga())                         # sin cambios, no relee
 
     def test_contradicciones(self):
-        personas, equipos, avisos = real.une({"A-01": "1"}, [["X", "A-99", "", "", "N", "A"], ["Y", "A-01", "", "", " Y  Z ", "A"]])
+        personas, equipos, avisos = real.une({"A-01": ("1", "m")}, [["X", "A-99", "", "", "N", "A"], ["Y", "A-01", "", "", " Y  Z ", "A"]])
         self.assertEqual((list(personas), personas["y"].nombre, len(avisos)), (["y"], "Y Z", 1))
 
     def test_entra_y_la_clave_no_va_en_la_orden(self):

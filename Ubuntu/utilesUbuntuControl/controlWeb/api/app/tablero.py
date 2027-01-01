@@ -44,6 +44,10 @@ class Tablero:
     def estado(self, equipo: str) -> str:
         return self._estados[equipo][0]
 
+    def segundos(self, equipo: str) -> float:
+        """Tiempo que lleva en su estado."""
+        return time.time() - self._estados[equipo][1]
+
     def pon(self, equipo: str, estado: str):
         if equipo in self._estados and self._estados[equipo][0] != estado:
             self._estados[equipo] = (estado, time.time())

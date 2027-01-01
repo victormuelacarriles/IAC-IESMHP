@@ -13,11 +13,11 @@
 {:else if perfil.profesor}
   <h1 class="solo-lector">Equipos</h1>
   <section class="mios" aria-label="Tus equipos">
-    {#each perfil.equipos as e (e.id)}<MiEquipo equipo={e} tiempos={perfil.tiempos} compacto />{/each}
+    {#each perfil.equipos as e (e.id)}<MiEquipo equipo={e} compacto />{/each}
   </section>
   <Aula {perfil} />
 {:else}
-  {#each perfil.equipos as e (e.id)}<MiEquipo equipo={e} tiempos={perfil.tiempos} />{/each}
+  {#each perfil.equipos as e (e.id)}<MiEquipo equipo={e} />{/each}
 {/if}
 
 <style>

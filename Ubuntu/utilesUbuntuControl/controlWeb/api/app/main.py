@@ -16,9 +16,11 @@ from .tipos import Persona, Rechazo
 
 @asynccontextmanager
 async def _vida(_app):
-    tarea = asyncio.create_task(vigila_datos())
+    await maquinas.ronda()             # para no enseñar como apagado lo que ya está encendido
+    tareas = [asyncio.create_task(vigila_datos()), asyncio.create_task(maquinas.vigila())]
     yield
-    tarea.cancel()
+    for t in tareas:
+        t.cancel()
 
 
 app = FastAPI(lifespan=_vida, docs_url=None, redoc_url=None, openapi_url=None)
@@ -44,7 +46,9 @@ async def mismo_origen(peticion: Request, sigue):
 def perfil(persona: Persona) -> dict:
     def ficha(eq: str) -> dict:
         e = directorio.equipos[eq]
-        return {"id": e.id, "ip": e.ip}
+        t = maquinas.tiempos(eq)
+        return {"id": e.id, "ip": e.ip, "real": maquinas.es_real(eq),
+                "tiempos": {"arranque": t.arranque, "limite": t.limite}}
 
     return {
         "usuario": persona.usuario,
@@ -56,13 +60,13 @@ def perfil(persona: Persona) -> dict:
             "equipos": [ficha(e.id) | {"usuarios": [{"usuario": p.usuario, "nombre": p.nombre} for p in e.usuarios]}
                         for e in directorio.equipos.values() if e.aula == aula],
         } for aula in aulas_de(persona)],
-        "tiempos": {"arranque": maquinas.tiempos.arranque, "limite": maquinas.tiempos.limite},
     }
 
 
 @app.get("/api/modo")
 async def modo():
-    return {"usuarios": directorio.usuarios, "equipos": maquinas.nombre, "cuentas": directorio.cuentas}
+    return {"usuarios": directorio.usuarios, "simulados": maquinas.hay_simulados, "reales": maquinas.reales[:5],
+            "cuentas": directorio.cuentas}
 
 
 @app.get("/api/sesion")
@@ -103,9 +107,9 @@ async def sale(peticion: Request, respuesta: Response):
     respuesta.delete_cookie(GALLETA, path="/", secure=True, httponly=True, samesite="strict")
 
 
-if maquinas.nombre == "simulados":
-    @app.post("/api/simulacion/reinicia", status_code=204)
-    async def reinicia(persona: Persona = Depends(identificado)):
-        if directorio.usuarios == "reales" and persona.tipo != "P":
-            raise HTTPException(403, "Solo un profesor puede volver a empezar la simulación.")
-        maquinas.reinicia()
+@app.post("/api/simulacion/reinicia", status_code=204)
+async def reinicia(persona: Persona = Depends(identificado)):
+    """Solo toca los equipos simulados."""
+    if directorio.usuarios == "reales" and persona.tipo != "P":
+        raise HTTPException(403, "Solo un profesor puede volver a empezar la simulación.")
+    maquinas.reinicia_simulados()

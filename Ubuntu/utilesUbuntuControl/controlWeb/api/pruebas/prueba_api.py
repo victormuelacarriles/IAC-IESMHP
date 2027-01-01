@@ -2,7 +2,7 @@
 import os
 import unittest
 
-os.environ |= {"CW_USUARIOS": "simulados", "CW_EQUIPOS": "simulados", "CW_SOLO_USUARIOS": ""}
+os.environ |= {"CW_USUARIOS": "simulados", "CW_EQUIPOS_REALES": "", "CW_SOLO_USUARIOS": ""}
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import comun, main  # noqa: E402
@@ -15,7 +15,7 @@ class Api(unittest.TestCase):
         ctx = TestClient(main.app, base_url="https://10.0.32.252")
         self.c = ctx.__enter__()
         self.addCleanup(ctx.__exit__, None, None, None)
-        comun.maquinas.reinicia()
+        comun.maquinas.reinicia_simulados()
 
     def entra(self, usuario, clave="prueba"):
         return self.c.post("/api/sesion", json={"usuario": usuario, "clave": clave})

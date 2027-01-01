@@ -14,6 +14,7 @@ class Persona:
 class Equipo:
     id: str                        # SMRD-07
     ip: str
+    mac: str = ""
     usuarios: tuple[Persona, ...] = field(default=())
 
     @property

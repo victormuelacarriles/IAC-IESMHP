@@ -1,4 +1,4 @@
-"""Personas inventadas (Directorio) y equipos simulados (Equipos). NO ENVÍA NADA A LA RED.
+"""Personas inventadas (Directorio) y equipos simulados (Simulados). NO ENVÍA NADA A LA RED.
 
 Los equipos simulados valen también con usuarios reales. Las IP inventadas son de 192.0.2.0/24 y 198.51.100.0/24, reservadas para documentación: no existen.
 """
@@ -69,7 +69,7 @@ class Directorio:
             for i in range(cuantos):
                 eq = f"{aula}-{i:02d}"
                 usuarios = tuple(p for p in self.personas.values() if eq in p.equipos)
-                self.equipos[eq] = Equipo(eq, f"{red}.{120 + i}", usuarios)
+                self.equipos[eq] = Equipo(eq, f"{red}.{120 + i}", usuarios=usuarios)
 
     def recarga(self) -> None:
         """Nunca cambia."""
@@ -80,19 +80,13 @@ class Directorio:
         return self.personas[usuario]
 
 
-class Equipos:
-    nombre = "simulados"
+class Simulados:
     tiempos = Tiempos(arranque=18, limite=30)
 
-    def __init__(self, equipos):
-        self.tablero = Tablero(equipos)
+    def __init__(self, tablero: Tablero):
+        self.tablero = tablero
+        self.equipos: list[str] = []
         self._tareas: dict[str, asyncio.Task] = {}
-        self._equipos = equipos
-        self.reinicia()
-
-    def ajusta(self, equipos):
-        self._equipos = equipos
-        self.tablero.ajusta(equipos)
 
     def enciende(self, equipo: str) -> bool:
         if self.tablero.estado(equipo) not in SE_PUEDE_ENCENDER:
@@ -112,9 +106,9 @@ class Equipos:
         self.tablero.pon(equipo, LISTO)
 
     def reinicia(self):
-        """Deja el centro como al empezar."""
+        """Deja los equipos simulados como al empezar."""
         for t in self._tareas.values():
             t.cancel()
         self._tareas.clear()
-        for e in self._equipos:
+        for e in self.equipos:
             self.tablero.pon(e, LISTO if e in ENCENDIDOS_AL_EMPEZAR else APAGADO)

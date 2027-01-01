@@ -58,10 +58,12 @@
   });
 </script>
 
-{#if modo?.equipos === 'simulados'}
+{#if modo?.simulados}
   <div class="simulacion">
     {#if modo.usuarios === 'simulados'}
       <p><strong>Simulación.</strong> Las personas y los equipos son inventados: aquí no se enciende nada de verdad.</p>
+    {:else if modo.reales.length}
+      <p><strong>En pruebas.</strong> Solo se enciende de verdad {modo.reales.join(', ')}. Los demás equipos son simulados.</p>
     {:else}
       <p><strong>En pruebas.</strong> Entras con tu usuario real, pero los equipos son simulados: no se enciende nada de verdad.</p>
     {/if}

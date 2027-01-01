@@ -65,7 +65,8 @@ uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los si
 ## Seguridad
 
 - HTTPS siempre. La contraseña no se guarda ni va al log. Se rechaza la contraseña vacía.
-- Límite de intentos por usuario y por IP, por debajo del bloqueo de cuentas del AD.
+- Límite de intentos por usuario y por IP, por debajo del bloqueo del AD (25 fallos en 30 min, visto el
+  2027-01-01).
 - Cookie de sesión `HttpOnly`, `Secure`, `SameSite=Strict`, con caducidad. Permisos en el servidor.
 - Con el AD, **Kerberos**: la contraseña no viaja por la red. El 88 responde en los dos DC. LDAPS (636)
   no sirve: cortan la conexión (`errno=104`), seguramente por no tener certificado. Si Kerberos falla, la web da
@@ -80,7 +81,7 @@ uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los si
 ### Fase 1 — Encender
 1. ✔ Web en simulación, publicada en la VM (`10.0.32.252`), donde se depura por decisión del propietario.
 2. ✔ Usuarios reales: Kerberos, `macs.csv` y `DATOS_USUARIOS`. Solo entra el propietario (`CW_SOLO_USUARIOS`).
-   Equipos reales: ping, puerto 3389 y WoL, empezando por un solo equipo.
+   Equipos reales: hecho, con IABD-05 solo (`CW_EQUIPOS_REALES`). Falta probarlo y pasar a `todos`.
 3. `ConfiguraWeb.sh`: Docker, ajustes y arranque desde `/opt/IAC-IESMHP`.
 4. Convivencia con el SSH unas semanas; después, retirar el usuario `alumno`.
 

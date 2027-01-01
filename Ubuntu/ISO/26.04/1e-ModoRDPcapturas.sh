@@ -33,6 +33,8 @@
 #       DIR_CAPTURAS_LOCAL, donde se conservan todas hasta apagar. De ahí las
 #       recoge el equipo del profesor (1f-RecogeCapturas.py), con una miniatura de
 #       cada una (subcarpeta «mini») para su visor. Al NAS no van las miniaturas.
+#       No guarda repetidas: los ratos sin cambios quedan en «sin_cambios.txt»
+#       (líneas «desde hasta», hhmmss), que también se sube al NAS.
 #    7. Aparte, cada CAPTURAS_INTERVALO s sube la última al NAS. Va en otro
 #       proceso: un NAS lento o caído no frena las capturas locales.
 #
@@ -54,7 +56,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSIONSCRIPT="1.8-20261223"   # 1.8: miniatura de cada captura para el visor del profesor; 1.7: captura local cada 5 s aparte de la subida al NAS; lanza 1f (profesor) o 1g (alumno); 1.6: captura siempre, esté o no Remmina conectado; 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
+VERSIONSCRIPT="1.9-20270101"   # 1.9: no guarda capturas repetidas; 1.8: miniatura de cada captura para el visor del profesor; 1.7: captura local cada 5 s aparte de la subida al NAS; lanza 1f (profesor) o 1g (alumno); 1.6: captura siempre, esté o no Remmina conectado; 1.5: el alumno ve en su terminal qué pasa con las capturas; 1.4: WebP, carpetas por equipo y día, nada con profesores, y ya no muere al usar el portal (AVISO_PORTAL sin inicializar); 1.3: captura sin flash por la extensión GNOME iac-captura@iesmhp.local (GNOME 50 deniega el API directo: AccessDenied); 1.1: intento por org.gnome.Shell.Screenshot (no vale en GNOME 50); 1.2: Python del portal en 1e-CapturaPortal.py aparte
 
 _DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -319,9 +321,15 @@ ip_corta() {
 # medias). Si la conversión fallase se guarda el PNG: mejor grande que ninguna.
 AVISO_WEBP=0; AVISO_CAPTURA=0; AVISO_SITIO=0
 ULTIMA_CAPTURA="${DIR_RUN}/ultima-captura"   # ruta relativa de la última
+COMPARAR="${DIR_RUN}/comparar"   # con qué se compara para no guardar repetidas
+VISTA=-100; DESDE=""             # como en Supervision/captura-alumno.sh
+sin_cambios() {   # $1 = carpeta, $2 = desde cuándo
+    { grep -v "^$2 " "$1/sin_cambios.txt" 2>/dev/null; echo "$2 $(date '+%H%M%S')"; } > "$1/.sin_cambios" \
+        && mv -f "$1/.sin_cambios" "$1/sin_cambios.txt"
+}
 captura_local() {   # $1 = usuario
     local local_png="${DIR_RUN}/captura.png" local_webp="${DIR_RUN}/captura.webp" local_mini="${DIR_RUN}/mini.webp"
-    local origen ext ip2 fecha dir nombre
+    local origen ext ip2 fecha dir nombre r
     rm -f "$local_png" "$local_webp" "$local_mini"
     if ! captura_en "$local_png"; then
         [[ $AVISO_CAPTURA -eq 1 ]] || { AVISO_CAPTURA=1; warn_t "No se pudo capturar (¿sin sesión gráfica o diálogo de permiso?)."; }
@@ -329,11 +337,20 @@ captura_local() {   # $1 = usuario
     fi
     AVISO_CAPTURA=0
     fecha="$(date '+%Y%m%d-%H%M%S')"
-    if nice python3 -I "$PY_WEBP_FILE" "$local_png" "$local_webp" "$local_mini" >/dev/null 2>>"$LOG1E" && [[ -s "$local_webp" ]]; then
+    # Otro usuario, o 45 s sin mirar la pantalla: no se compara.
+    [[ "$DESDE" == "${DIR_CAPTURAS_LOCAL}/$1/"* ]] && (( SECONDS - VISTA <= 45 )) || { DESDE=""; rm -rf "$COMPARAR"; }
+    mkdir -p "$COMPARAR"
+    nice python3 -I "$PY_WEBP_FILE" "$local_png" "$local_webp" "$local_mini" "$COMPARAR" >/dev/null 2>>"$LOG1E"
+    r=$?
+    VISTA=$SECONDS
+    # shellcheck disable=SC2086
+    if (( r == 3 || r == 4 )); then sin_cambios $DESDE; fi
+    if (( r == 3 )); then rm -f "$local_png"; return 0; fi
+    if (( r == 0 || r == 4 )) && [[ -s "$local_webp" ]]; then
         origen="$local_webp"; ext=webp
     else
         [[ $AVISO_WEBP -eq 1 ]] || { AVISO_WEBP=1; warn "No se pudo convertir a WebP: se guarda en PNG."; }
-        origen="$local_png"; ext=png
+        origen="$local_png"; ext=png; rm -rf "$COMPARAR"
     fi
     ip2="$(ip_corta)"
     dir="$1/${PREFIJO_CAPTURAS}-${ip2}/${fecha%-*}"
@@ -345,6 +362,7 @@ captura_local() {   # $1 = usuario
     cp "$origen" "${DIR_CAPTURAS_LOCAL}/${dir}/.${nombre}" \
         && mv -f "${DIR_CAPTURAS_LOCAL}/${dir}/.${nombre}" "${DIR_CAPTURAS_LOCAL}/${dir}/${nombre}" \
         && echo "${dir}/${nombre}" > "${ULTIMA_CAPTURA}.tmp" && mv -f "${ULTIMA_CAPTURA}.tmp" "$ULTIMA_CAPTURA"
+    (( r == 4 )) || DESDE="${DIR_CAPTURAS_LOCAL}/${dir} ${fecha#*-}"
     rm -f "$local_png" "$local_webp" "$local_mini"
 }
 # Se conservan todas, pero el Live está en memoria: si queda muy poca (menos de
@@ -359,7 +377,7 @@ haz_sitio() {
 # 7. Subida al NAS (proceso aparte)
 # ═════════════════════════════════════════════════════════════════════════════
 bucle_nas() {
-    local nas="" ultima subida="" destino
+    local nas="" ultima subida="" destino quieto
     while true; do
         # Si 1d validó a otro usuario, cambiar de credenciales y remontar.
         if lee_credenciales; then
@@ -375,6 +393,12 @@ bucle_nas() {
             monta_nas "$nas" || { nas=""; sleep 60; continue; }
         fi
         ultima="$(cat "$ULTIMA_CAPTURA" 2>/dev/null)"
+        # Mientras no haya captura nueva, al menos que conste que la pantalla sigue igual.
+        quieto="$(dirname "${ultima:-.}")/sin_cambios.txt"
+        if [[ -n "$subida" && "$ultima" == "$subida" && "$ultima" == "${CRED_USUARIO}/"* && -n "$(find "${DIR_CAPTURAS_LOCAL}/${quieto}" -newer "$ULTIMA_CAPTURA" 2>/dev/null)" ]]; then
+            cp "${DIR_CAPTURAS_LOCAL}/${quieto}" "${DIR_USUARIO}/${quieto#*/}" 2>>"$LOG1E"
+            sleep "$CAPTURAS_INTERVALO"; continue
+        fi
         # Solo si es nueva y del usuario con el que está montado el NAS.
         if [[ -z "$ultima" || "$ultima" == "$subida" || "$ultima" != "${CRED_USUARIO}/"* ]]; then
             sleep 2; continue

@@ -1,10 +1,10 @@
 <script lang="ts">
-  import type { Perfil } from '../../lib/api';
+  import type { Tiempos } from '../../lib/api';
   import { minutos, TEXTO, vivo } from '../../lib/vivo.svelte';
 
   let { id, tiempos, rotulo, medida = 'mosaico' }: {
     id: string;
-    tiempos: Perfil['tiempos'];
+    tiempos: Tiempos;
     rotulo: string;
     medida?: 'mosaico' | 'media' | 'grande';
   } = $props();

@@ -17,6 +17,11 @@
 #  Captura sin destello con la extensión iac-captura@iesmhp.local (rol Ansible
 #  «supervision»). Sin ella, por el portal, con destello y cada <intervalo_destello> s.
 #
+#  Mira la pantalla cada <intervalo> s, pero no guarda capturas repetidas (ver
+#  1e-ConvierteWebp.py). Mientras no cambia lo apunta en «sin_cambios.txt», junto a las
+#  capturas: una línea «desde hasta» (hhmmss) por rato, la última al día. Así se distingue de
+#  que no se haya podido capturar.
+#
 #  Guarda en <capturas>, con el esquema del modo RDP:
 #    <usuario>/Ubuntu-<IP2>/<aaaammdd>/[mini/]Ubuntu-<usuario>-<IP2>-<fecha>-<hora>.webp
 #  Deja en «estado» una línea «usuario|estado|detalle|login|sitio» por persona (sitio:
@@ -37,6 +42,7 @@ PERMISOS=(gdbus call --session --dest org.freedesktop.impl.portal.PermissionStor
           --object-path /org/freedesktop/impl/portal/PermissionStore
           --method)
 TAM_MAXIMO=$(( 10 * 1024 * 1024 ))   # bytes por captura; el mismo límite que 1f-RecogeCapturas.py
+SEGUIDAS=45                          # s sin mirar la pantalla para no dar por hecho que seguía igual
 LIBRE_MINIMO=512000                  # KB libres en el disco para seguir capturando
 
 umask 077
@@ -105,6 +111,7 @@ como_alumno() {
 prepara_entorno() {
     local run="/run/user/$UID_AL"
     [[ -S "$run/bus" ]] || return 1
+    T="$run/iac-captura"
     GID_AL="$(stat -c %g "$run")"
     ENTORNO=(PATH=/usr/local/bin:/usr/bin:/bin "HOME=$(timeout 5 getent passwd "$UID_AL" | cut -d: -f6)"
              "XDG_RUNTIME_DIR=$run" "DBUS_SESSION_BUS_ADDRESS=unix:path=$run/bus")
@@ -127,6 +134,9 @@ avisa_alumno() {
 
 # ── Captura ──────────────────────────────────────────────────────────────────
 METODO=""; MOTIVO=""; FALLOS=0; PERMISO=0; PROXIMA=0
+T=""            # carpeta de trabajo, del alumno
+VISTA=-100      # cuándo se miró su pantalla por última vez (SECONDS)
+DESDE=""        # «carpeta hhmmss» de la captura del último cambio; vacío: no comparar
 extension_responde() {
     como_alumno timeout 5 gdbus introspect --session --dest "$EXT_DEST" --object-path "$EXT_PATH" >/dev/null 2>&1
 }
@@ -145,7 +155,8 @@ elige_metodo() {
         METODO=portal; MOTIVO="debe cerrar sesión y volver a entrar"
     fi
 }
-# Lo ejecuta el alumno: deja en $1 c.webp y m.webp (o c.png si no se puede convertir).
+# Lo ejecuta el alumno: deja en $1 c.webp y m.webp (o c.png si no se puede convertir). Código 3
+# si no hay nada que guardar y 4 si casi no ha cambiado (lo que da 1e-ConvierteWebp.py).
 # shellcheck disable=SC2016
 TOMA='
 T="$1"; umask 077; mkdir -p "$T" && cd "$T" && rm -f c.png c.webp m.webp || exit 1
@@ -157,23 +168,37 @@ else
     [ "$(timeout 10 gdbus call --session --dest "$4" --object-path "$5" --method "$4.Capturar" "$T/c.png")" = "(true,)" ] || exit 1
 fi
 [ -s c.png ] || exit 1
-python3 -I "$3/1e-ConvierteWebp.py" c.png c.webp m.webp >/dev/null && rm -f c.png
+[ -n "$6" ] || rm -rf comparar
+mkdir -p comparar
+python3 -I "$3/1e-ConvierteWebp.py" c.png c.webp m.webp comparar >/dev/null; r=$?
+case $r in 0|3|4) rm -f c.png; exit $r ;; esac
+rm -rf comparar c.webp
 exit 0'
 # El alumno lee y root escribe: así no se siguen enlaces que haya puesto el alumno.
 trae() {   # $1 = fichero de $T, $2 = destino
     como_alumno timeout 10 cat "$T/$1" 2>/dev/null | head -c "$TAM_MAXIMO" > "$2"
     [[ -s "$2" ]] || { rm -f "$2"; return 1; }
 }
+sin_cambios() {   # $1 = carpeta, $2 = desde cuándo
+    { grep -v "^$2 " "$1/sin_cambios.txt" 2>/dev/null; echo "$2 $(date '+%H%M%S')"; } > "$1/.sin_cambios" \
+        && mv -f "$1/.sin_cambios" "$1/sin_cambios.txt"
+}
 captura() {
-    local fecha dir nombre ext
-    T="/run/user/$UID_AL/iac-captura"
+    local fecha dir nombre ext r
+    (( SECONDS - VISTA <= SEGUIDAS )) || DESDE=""
     if [[ "$METODO" == portal && $PERMISO -eq 0 ]]; then
         # Sin esto, GNOME preguntaría al alumno en cada captura.
         como_alumno timeout 5 "${PERMISOS[@]}" org.freedesktop.impl.portal.PermissionStore.SetPermission \
             screenshot true screenshot '' "['yes']" >/dev/null 2>&1 && PERMISO=1
     fi
     fecha="$(date '+%Y%m%d-%H%M%S')"
-    como_alumno timeout 30 bash -c "$TOMA" toma "$T" "$METODO" "$D" "$EXT_DEST" "$EXT_PATH" >/dev/null 2>&1 || return 1
+    como_alumno timeout 30 bash -c "$TOMA" toma "$T" "$METODO" "$D" "$EXT_DEST" "$EXT_PATH" "$DESDE" >/dev/null 2>&1
+    r=$?
+    [[ $r == [034] ]] || return 1
+    VISTA=$SECONDS
+    # shellcheck disable=SC2086
+    (( r == 0 )) || sin_cambios $DESDE
+    (( r != 3 )) || return 0
     dir="$CAPTURAS/$USUARIO/Ubuntu-$IP2/${fecha%-*}"
     nombre="Ubuntu-$USUARIO-$IP2-$fecha"
     mkdir -p "$dir/mini"
@@ -182,8 +207,9 @@ captura() {
     for ext in webp png; do
         trae "c.$ext" "$dir/.$nombre" && { mv -f "$dir/.$nombre" "$dir/$nombre.$ext"; break; }
     done
-    como_alumno rm -rf "$T"
-    [[ -e "$dir/$nombre.$ext" ]]
+    como_alumno rm -f "$T/c.webp" "$T/m.webp" "$T/c.png"
+    [[ -e "$dir/$nombre.$ext" ]] || { DESDE=""; return 1; }
+    (( r != 0 )) || DESDE="$dir ${fecha#*-}"
 }
 
 # ── Proceso de cada persona ──────────────────────────────────────────────────
@@ -200,9 +226,10 @@ deja_alumno() {
         [[ "$METODO" != extension ]] || como_alumno timeout 5 gnome-extensions disable "$EXT" >/dev/null 2>&1
         (( ! PERMISO )) || como_alumno timeout 5 "${PERMISOS[@]}" \
             org.freedesktop.impl.portal.PermissionStore.DeletePermission screenshot screenshot '' >/dev/null 2>&1
+        como_alumno rm -rf "$T"
         [[ "${1:-}" != fin ]] || notifica normal "Fin de la supervisión" "Ya no se captura tu pantalla."
     fi
-    CAPTURANDO=0; PERMISO=0; METODO=""
+    CAPTURANDO=0; PERMISO=0; METODO=""; VISTA=-100
 }
 ronda() {   # falla cuando la persona ya no está
     mi_sesion || return 1
@@ -213,8 +240,8 @@ ronda() {   # falla cuando la persona ya no está
     [[ "$TIPO" != P ]] || { estado profesor; return 0; }
     if desde_modordp; then deja_alumno; estado modordp; return 0; fi
     (( EUID == 0 || EUID == UID_AL )) || { estado otro; return 0; }
-    [[ "$TIPO_SESION" != tty ]] || { estado texto; return 0; }
-    [[ "$BLOQUEADA" != yes ]] || { estado bloqueada; return 0; }
+    [[ "$TIPO_SESION" != tty ]] || { estado texto; VISTA=-100; return 0; }
+    [[ "$BLOQUEADA" != yes ]] || { estado bloqueada; VISTA=-100; return 0; }
     if (( ! CAPTURANDO )); then
         prepara_entorno || { estado fallo "la sesión aún no está lista"; return 0; }
         elige_metodo; CAPTURANDO=1; estado ""; avisa_alumno

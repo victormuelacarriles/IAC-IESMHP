@@ -24,6 +24,7 @@
   const marcados = new SvelteSet<string>();
 
   const aula = $derived(perfil.aulas[cual]!);
+  const mezcla = $derived(aula.equipos.some((e) => e.real) && aula.equipos.some((e) => !e.real));
   const propios = $derived(new Set(perfil.equipos.map((e) => e.id)));
   const visibles = $derived(aula.equipos.filter(FILTROS.find((f) => f.id === filtro)!.vale));
   const cuantos = $derived(Object.fromEntries(FILTROS.map((f) => [f.id, aula.equipos.filter(f.vale).length])));
@@ -79,10 +80,11 @@
           <label class={{ libre: libres.has(e.id), marcado: elegidos.includes(e.id) }}>
             <input type="checkbox" class="solo-lector" checked={marcados.has(e.id)} disabled={!libres.has(e.id)} onchange={() => marca(e.id)} />
             <span class="solo-lector">Elegir {e.id}:</span>
-            <Pantalla id={e.id} tiempos={perfil.tiempos} rotulo={e.id.split('-')[1] ?? e.id} />
+            <Pantalla id={e.id} tiempos={e.tiempos} rotulo={e.id.split('-')[1] ?? e.id} />
             <span class="tic" aria-hidden="true"></span>
           </label>
           <div class="quien">
+            {#if mezcla && e.real}<p class="tuyo">Equipo real</p>{/if}
             {#if propios.has(e.id)}<p class="tuyo">Tu equipo</p>{/if}
             {#each e.usuarios.filter((u) => u.usuario !== perfil.usuario) as u (u.usuario)}
               <p title="{u.nombre} ({u.usuario})">{u.nombre}</p>

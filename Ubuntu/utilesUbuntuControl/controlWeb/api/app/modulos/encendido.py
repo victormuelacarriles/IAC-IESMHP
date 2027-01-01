@@ -23,9 +23,19 @@ async def enciende(datos: Peticion, peticion: Request, persona: Persona = Depend
     if not set(pedidos) <= set(equipos_de(persona)):
         registro.warning("ENCENDER denegado usuario=%s ip=%s", persona.usuario, ip_de(peticion))
         raise HTTPException(403, "No puedes encender alguno de esos equipos.")
-    hechos = [e for e in pedidos if maquinas.enciende(e)]
-    registro.info("ENCENDER usuario=%s ip=%s equipos(%s)=%s",
-                  persona.usuario, ip_de(peticion), maquinas.nombre, ",".join(hechos) or "-")
+    hechos, fallidos = [], []
+    for e in pedidos:
+        try:
+            if maquinas.enciende(e):
+                hechos.append(e)
+        except (OSError, ValueError) as x:
+            registro.error("ENCENDER %s: no se ha podido enviar la señal: %s", e, x)
+            fallidos.append(e)
+    registro.info("ENCENDER usuario=%s ip=%s reales=%s simulados=%s", persona.usuario, ip_de(peticion),
+                  ",".join(e for e in hechos if maquinas.es_real(e)) or "-",
+                  ",".join(e for e in hechos if not maquinas.es_real(e)) or "-")
+    if fallidos:
+        raise HTTPException(502, f"No se ha podido enviar la señal de encendido a {', '.join(fallidos)}.")
     return {"encendiendo": hechos}
 
 

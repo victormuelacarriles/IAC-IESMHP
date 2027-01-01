@@ -29,8 +29,8 @@ RESPUESTAS = (
 )
 
 
-def lee_equipos(texto: str, aulas: dict[str, str]) -> dict[str, str]:
-    """macs.csv -> {equipo: ip} de las aulas pedidas ({"SMRD": "10.0.32"}), por orden de nombre."""
+def lee_equipos(texto: str, aulas: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """macs.csv -> {equipo: (ip, mac)} de las aulas pedidas ({"SMRD": "10.0.32"}), por orden de nombre."""
     equipos = {}
     for fila in csv.reader(l for l in texto.splitlines() if not l.startswith("#")):
         campos = [c.strip() for c in fila]
@@ -39,7 +39,7 @@ def lee_equipos(texto: str, aulas: dict[str, str]) -> dict[str, str]:
         equipo = campos[1].upper()
         red = aulas.get(equipo.rsplit("-", 1)[0])
         if red:
-            equipos[equipo] = f"{red}.{campos[2]}"
+            equipos[equipo] = (f"{red}.{campos[2]}", campos[0].lower())
     return dict(sorted(equipos.items()))
 
 
@@ -51,12 +51,12 @@ def lee_filas(texto: str) -> list[list[str]]:
     raise ValueError("no está la matriz DATOS_USUARIOS")
 
 
-def une(ips: dict[str, str], filas: list[list[str]]) -> tuple[dict[str, Persona], dict[str, Equipo], list[str]]:
+def une(maquinas: dict[str, tuple[str, str]], filas: list[list[str]]) -> tuple[dict[str, Persona], dict[str, Equipo], list[str]]:
     """Personas, equipos y avisos. Un usuario puede estar en varias filas (un profesor con dos aulas)."""
     datos: dict[str, dict] = {}
     avisos = []
     for usuario, equipo, _ip, _mac, nombre, tipo in filas:
-        if equipo not in ips:
+        if equipo not in maquinas:
             avisos.append(f"{usuario}: {equipo} no está en macs.csv")
             continue
         d = datos.setdefault(usuario.strip().lower(), {"nombre": " ".join(nombre.split()), "tipo": "A", "equipos": []})
@@ -65,7 +65,8 @@ def une(ips: dict[str, str], filas: list[list[str]]) -> tuple[dict[str, Persona]
         if equipo not in d["equipos"]:
             d["equipos"].append(equipo)
     personas = {u: Persona(u, d["nombre"], d["tipo"], tuple(d["equipos"])) for u, d in datos.items()}
-    equipos = {e: Equipo(e, ip, tuple(p for p in personas.values() if e in p.equipos)) for e, ip in ips.items()}
+    equipos = {e: Equipo(e, ip, mac, tuple(p for p in personas.values() if e in p.equipos))
+               for e, (ip, mac) in maquinas.items()}
     return personas, equipos, avisos
 
 

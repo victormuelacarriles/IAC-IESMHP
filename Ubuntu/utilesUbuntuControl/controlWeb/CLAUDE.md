@@ -2,12 +2,13 @@
 
 Web para encender los equipos del aula, en la VM controlubuntu. Sustituirá a `ssh alumno@<VM>`
 ([`homeAlumno/`](../homeAlumno/CLAUDE.md)). **Estado (2027-01-01)**: se entra con el usuario
-real del dominio (Kerberos), pero los **equipos son simulados**: no enciende nada. De momento solo entra quien
+real del dominio (Kerberos), y solo se enciende de verdad lo que diga
+`CW_EQUIPOS_REALES` (**IABD-05**); los demás equipos son simulados. De momento solo entra quien
 esté en `CW_SOLO_USUARIOS`. Decisiones, motivos y fases siguientes: [`PLAN.md`](PLAN.md).
 
 - **Dirección**: `https://10.0.32.252` y `https://10.0.72.252` (la misma web; cada uno usa la IP que
   alcanza). El navegador avisa del certificado: es propio.
-- **Con todo inventado**: `CW_USUARIOS=simulados` en `controlweb.env`; las cuentas de prueba salen en la entrada.
+- **Con todo inventado**: `CW_USUARIOS=simulados` y `CW_EQUIPOS_REALES=` en `controlweb.env`; las cuentas de prueba salen en la entrada.
 
 ## Ponerla en marcha
 
@@ -27,7 +28,9 @@ sesiones abiertas. Ajustes en `controlweb.env`, comentados allí.
 | `api/app/comun.py` | Usuarios, equipos, sesiones y **permisos** (`equipos_de`: todo permiso pasa por ahí) |
 | `api/app/tablero.py` | Estado de los equipos y reparto de cambios a los navegadores |
 | `api/app/real.py` | Usuarios reales: `macs.csv`, `DATOS_USUARIOS` y contraseña por Kerberos (`kinit`) |
-| `api/app/simulacion.py` | Personas inventadas (`Directorio`) y equipos simulados (`Equipos`). Los equipos reales tendrán los mismos métodos |
+| `api/app/simulacion.py` | Personas inventadas (`Directorio`) y equipos simulados (`Simulados`) |
+| `api/app/maquinas.py` | Equipos reales y reparto entre reales y simulados |
+| `api/app/red.py` | Lo único que habla con los equipos: ping, puerto 3389 y WoL |
 | `api/app/modulos/` | Una utilidad por fichero; de momento `encendido.py` |
 | `web/src/modulos.ts` | Lista de utilidades; el menú aparece cuando hay más de una |
 | `web/src/modulos/encendido/` | Vista del alumno, mosaico del profesor y pantalla de un equipo |
@@ -46,6 +49,14 @@ sesiones abiertas. Ajustes en `controlweb.env`, comentados allí.
 - Si Kerberos falla, no se entra: no hay paso a LDAP sin cifrar. El motivo exacto queda en el registro.
 - En `krb5.conf` (lo crea `real.py`) no poner `primary_kdc`: cada fallo contaría doble en el AD.
 
+## Equipos reales
+
+- Cada 5 s, un ping a todos los reales a la vez. Con 3 seguidos sin respuesta, `apagado`.
+- El 3389 solo se mira mientras está `encendido` y aún no `listo`: cada 5 s los 3 primeros minutos y luego cada
+  minuto. Cada conexión deja rastro en el equipo, y el Monitor lee esos registros. Nunca se mira el 22 (ver `PLAN.md`).
+- Encender = WoL a la difusión del aula; si no responde, se repite una vez a los 60 s. A los 5 min, `fallo`.
+- Los cambios de estado quedan en el registro con lo que han tardado (`EQUIPO IABD-05: arrancando -> encendido`).
+
 ## A tener en cuenta
 
 - Estados: `apagado` → `arrancando` → `encendido` (responde) → `listo` (escritorio remoto), o `fallo`.
@@ -62,6 +73,7 @@ sesiones abiertas. Ajustes en `controlweb.env`, comentados allí.
 cd api                                          # necesita fastapi y httpx
 python -m unittest pruebas/prueba_api.py        # por separado: cada una con su configuración
 python -m unittest pruebas/prueba_real.py
+python -m unittest pruebas/prueba_maquinas.py
 cd ../web && npm ci && npm run check
 ```
 

@@ -20,6 +20,10 @@
 #  El contenido viene de equipos de alumnos: solo se aceptan ficheros normales con
 #  el nombre y el tamaño esperados; lo demás se descarta.
 #
+#  Los alumnos no guardan capturas repetidas. Con cada tanda llega también, siempre,
+#  «sin_cambios.txt» de cada carpeta de capturas: los ratos en que la pantalla siguió igual
+#  (líneas «desde hasta», hhmmss). Que avance cuenta como señal de vida.
+#
 #  Todo está en memoria (Live). Si queda poco sitio se borran las más antiguas de
 #  ESTE equipo; los alumnos conservan las suyas y la cabina también.
 #
@@ -54,6 +58,8 @@ SIN_NOTICIAS = 60         # segundos sin saber de un alumno para avisar
 USUARIO = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
 CAPTURA = re.compile(rf"({USUARIO.pattern})/(ModoRdp|Ubuntu)-([0-9.]{{3,7}})/([0-9]{{8}})/(?:mini/)?"
                      r"\2-\1-\3-\4-[0-9]{6}\.(?:webp|png)")
+SIN_CAMBIOS = re.compile(rf"({USUARIO.pattern})/(ModoRdp|Ubuntu)-([0-9.]{{3,7}})/[0-9]{{8}}/sin_cambios\.txt")
+RATO = re.compile(r"^([01][0-9]|2[0-3])([0-5][0-9])([0-5][0-9]) ([01][0-9]|2[0-3])([0-5][0-9])([0-5][0-9])$", re.MULTILINE)
 NOMBRE_CAPTURA = re.compile(r"(?:ModoRdp|Ubuntu)-.*-[0-9]{8}-([0-9]{2})([0-9]{2})([0-9]{2})\.(webp|png)")
 
 # Función de shell para el equipo del alumno: manda un tar con lo que falta de la
@@ -63,10 +69,11 @@ NOMBRE_CAPTURA = re.compile(r"(?:ModoRdp|Ubuntu)-.*-[0-9]{8}-([0-9]{2})([0-9]{2}
 MANDA = r"""
 manda() {
     cuantas="$1"; shift
-    find . -type f \( -name 'ModoRdp-*' -o -name 'Ubuntu-*' \) "$@" -printf '%T@ %P\n' \
+    { find . -type f -name sin_cambios.txt "$@" -printf '%P\n'
+      find . -type f \( -name 'ModoRdp-*' -o -name 'Ubuntu-*' \) "$@" -printf '%T@ %P\n' \
       | sort -rn | cut -d' ' -f2- \
       | awk 'BEGIN { while (("gzip -dc <&3" | getline f) > 0) ya[f] } !($0 in ya)' \
-      | head -n "$cuantas" | tar --format=pax -cf - --verbatim-files-from -T -
+      | head -n "$cuantas"; } | tar --format=pax -cf - --verbatim-files-from -T -
 }
 """
 
@@ -79,6 +86,7 @@ class Origen:
         self.usuario = None
         self.recibidas = set(recibidas)   # ficheros ya traídos (aunque luego se borren por falta de sitio)
         self.ultima = {}         # como Recolector.vistas → hora (del alumno) de su fichero más nuevo de la última vuelta
+        self.quietas = {}        # «sin_cambios.txt» → su hora (del alumno) en la última vuelta
         self.contacto = 0.0
         self.avisado = False     # ya se ha dicho que no responde
         self.hilo = None
@@ -132,7 +140,8 @@ class Recolector:
         nuevas = set()       # en un Ubuntu instalado puede haber varios alumnos a la vez
         with tarfile.open(fileobj=flujo, mode="r|") as tar:
             for miembro in tar:
-                partes = CAPTURA.fullmatch(miembro.name)
+                quieta = SIN_CAMBIOS.fullmatch(miembro.name)
+                partes = quieta or CAPTURA.fullmatch(miembro.name)
                 if not (partes and miembro.isreg() and miembro.size <= TAM_MAXIMO):
                     continue
                 fichero = self.destino / miembro.name
@@ -143,8 +152,13 @@ class Recolector:
                 hora = float(miembro.pax_headers.get("mtime", miembro.mtime))
                 os.utime(parcial, (hora, hora))
                 parcial.rename(fichero)
-                origen.recibidas.add(miembro.name)
                 quien = partes[1], partes[2], partes[3]
+                if quieta:
+                    if hora > origen.quietas.get(miembro.name, 0):
+                        self.vistas[quien] = time.time()
+                    origen.quietas[miembro.name] = hora
+                    continue
+                origen.recibidas.add(miembro.name)
                 if quien not in nuevas:  # el más nuevo de los que le faltaban
                     nuevas.add(quien)
                     if hora > origen.ultima.get(quien, 0):     # si no, es solo atraso: no dice que siga vivo
@@ -162,13 +176,19 @@ class Recolector:
             equipos = {}
             for dia in carpeta.glob("*-*/[0-9]*"):
                 prefijo, _, ip_corta = dia.parent.name.partition("-")
-                grupos = equipos.setdefault((prefijo, ip_corta), {})
+                grupos, quietos = equipos.setdefault((prefijo, ip_corta), ({}, []))
+                for rato in RATO.findall(lee(dia / "sin_cambios.txt")):
+                    h, m, s, h2, m2, s2 = map(int, rato)
+                    desde = h * 3600 + m * 60 + s
+                    dura = (h2 * 3600 + m2 * 60 + s2 - desde) % 86400     # puede pasar de medianoche
+                    if dura < 43200:                                      # si no, es que han atrasado el reloj
+                        quietos.append([dia.name, desde, dura])
                 for fichero in os.listdir(dia):
                     m = NOMBRE_CAPTURA.fullmatch(fichero)
                     if m:
                         segundos = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
                         grupos.setdefault((dia.name, m[4]), []).append(segundos)
-            for (prefijo, ip_corta), grupos in sorted(equipos.items()):
+            for (prefijo, ip_corta), (grupos, quietos) in sorted(equipos.items()):
                 for horas in grupos.values():
                     horas.sort()
                     horas[1:] = [b - a for a, b in zip(horas, horas[1:])]
@@ -177,7 +197,8 @@ class Recolector:
                                   "e": "" if prefijo == "ModoRdp" else self.equipos.get(ip_corta, ""),
                                   "n": self.usuarios.get(carpeta.name.lower(), ("", ""))[1],
                                   "v": round(self.vistas.get((carpeta.name, prefijo, ip_corta), 0)),
-                                  "g": [{"d": d, "x": x, "t": t} for (d, x), t in sorted(grupos.items())]})
+                                  "g": [{"d": d, "x": x, "t": t} for (d, x), t in sorted(grupos.items())],
+                                  "q": sorted(quietos)})
         texto = "datos(" + json.dumps({"generado": round(time.time()), "alumnos": lista}, separators=(",", ":")) + ");\n"
         fichero = self.destino / "visor" / "datos.js"
         parcial = fichero.with_name(".datos.js")
@@ -195,6 +216,13 @@ class Recolector:
         if not self.aviso_espacio:
             self.aviso_espacio = True
             avisa("AVISO: queda poca memoria. Se van borrando las capturas más antiguas de este equipo.")
+
+
+def lee(fichero):
+    try:
+        return fichero.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return ""
 
 
 def avisa(texto):
