@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .comun import (SOLO, aulas_de, directorio, identificado, intentos, ip_de, maquinas, registro, sesiones,
+from .comun import (SOLO, aulas_de, directorio, gente, identificado, intentos, ip_de, maquinas, registro, sesiones,
                     vigila_datos)
 from .modulos import encendido
 from .sesiones import GALLETA
@@ -17,7 +17,8 @@ from .tipos import Persona, Rechazo
 @asynccontextmanager
 async def _vida(_app):
     await maquinas.ronda()             # para no enseñar como apagado lo que ya está encendido
-    tareas = [asyncio.create_task(vigila_datos()), asyncio.create_task(maquinas.vigila())]
+    tareas = [asyncio.create_task(vigila_datos()), asyncio.create_task(maquinas.vigila()),
+              asyncio.create_task(gente.vigila())]
     yield
     for t in tareas:
         t.cancel()
@@ -52,12 +53,12 @@ def perfil(persona: Persona) -> dict:
 
     return {
         "usuario": persona.usuario,
-        "nombre": persona.nombre,
+        "nombre": persona.corto,
         "profesor": persona.tipo == "P",
         "equipos": [ficha(e) for e in persona.equipos if e in directorio.equipos],
         "aulas": [{
             "id": aula,
-            "equipos": [ficha(e.id) | {"usuarios": [{"usuario": p.usuario, "nombre": p.nombre} for p in e.usuarios]}
+            "equipos": [ficha(e.id) | {"usuarios": [{"usuario": p.usuario, "nombre": p.corto} for p in e.usuarios]}
                         for e in directorio.equipos.values() if e.aula == aula],
         } for aula in aulas_de(persona)],
     }

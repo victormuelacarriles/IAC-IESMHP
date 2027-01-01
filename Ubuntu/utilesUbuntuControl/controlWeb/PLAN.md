@@ -1,6 +1,6 @@
 # PLAN — Web de control de aulas (`controlWeb/`)
 
-Empezado el 2027-01-01. **Hecho: la web en simulación y la entrada con usuarios reales** (fase 1). Cómo está montada: `CLAUDE.md`.
+Empezado el 2027-01-01. **Hecho: fase 1, con usuarios y equipos reales, y la fase 2 (apagar, reiniciar y ficha del equipo)**. Cómo está montada: `CLAUDE.md`.
 Sustituye al acceso `ssh alumno@<VM>` (`homeAlumno/EnciendeAlumno.py`). Petición original: `quequiero.txt`.
 
 ## Requisitos acordados
@@ -34,7 +34,8 @@ Navegador ──HTTPS──> web (Caddy): página compilada y cifrado
                                           ├─ contraseña → Kerberos, AD 10.0.1.48 / 10.0.1.54
                                           ├─ estado     → ping y puerto 3389
                                           ├─ encender   → WoL a 10.0.32.255 / 10.0.72.255
-                                          └─ cambios en vivo → navegador (SSE)
+                                          ├─ cambios en vivo → navegador (SSE)
+                                          └─ socket ──> agente (con la clave SSH) → quién hay y apagar
 ```
 
 | Parte | Elección | Por qué |
@@ -45,7 +46,7 @@ Navegador ──HTTPS──> web (Caddy): página compilada y cifrado
 | Datos | `macs.csv` y `DATOS_USUARIOS` del repo | Siguen mandando los mismos ficheros |
 
 Cada utilidad es un **módulo** con su parte de servidor y su parte de pantalla. El menú enseña a cada
-uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los siguientes.
+uno los de su perfil. `encendido` es el primero e incluye el apagado; `red` será el siguiente.
 
 ### Detalles que no hay que olvidar
 
@@ -56,7 +57,7 @@ uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los si
   «IPv4 forwarding is disabled» de `docker info` es lo que se busca. La imagen se construye con `network: host`.
 - **Montar la carpeta `/opt/IAC-IESMHP`** en solo lectura, no los ficheros sueltos: `git pull` los
   sustituye y el contenedor seguiría viendo los antiguos.
-- **Estado por ping y 3389, no por el 22**: el sshd penaliza a la IP que conecta sin identificarse, y
+- **Estado por ping y 3389, no sondeando el 22**: el sshd penaliza a la IP que conecta sin identificarse, y
   desde esta misma IP entran el Monitor y el apagado programado.
 - Leer `DATOS_USUARIOS` sin ejecutar el fichero (`ast`).
 - El servidor comprueba los equipos una vez para todos, no una vez por navegador abierto.
@@ -91,10 +92,15 @@ uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los si
   usuario asignado, como hoy; el resto se enciende a mano.
 
 ### Fase 2 — Apagar (solo profesores)
-- Necesita entrar como root por SSH: va en un **contenedor aparte** con su propia clave, que solo sabe
-  consultar sesiones y apagar. La web nunca ve esa clave.
-- Avisa si hay alguien conectado (SSH, RDP o sentado) y pide confirmación.
-- Decidir: ¿puede un profesor apagar un equipo en uso?, ¿y el de otro profesor?
+- ✔ Entra como root por SSH desde un **contenedor aparte** (`agente`), que solo sabe consultar sesiones y apagar. La
+  web nunca ve la clave. Usa la que ya tenía la VM: una propia habría que repartirla antes por los 40 equipos.
+- ✔ Enseña quién hay en cada equipo y pide confirmación si alguien tiene sesión. Detalle en `CLAUDE.md`.
+- ✔ Probado en real el 2027-01-01: IABD-00 dejó de responder 40 s después de la orden.
+- Hoy un profesor puede apagar, tras confirmarlo, un equipo en uso, también el de otro profesor de su aula. Decidir si
+  se limita antes de dar de alta a más profesores.
+
+- ✔ Reiniciar, forzar el apagado si lo impide un programa y ficha detallada del equipo.
+- ✔ Borrar un perfil (nunca de un profesor), escribiendo su usuario. Usado en real el 2027-01-01 (SMRD-00 e IABD-16).
 
 ### Fase 3 — Monitor de la red (apuntado, para más adelante)
 - Un pequeño Zabbix para profesores: qué responde y qué no, latencia, histórico y avisos.

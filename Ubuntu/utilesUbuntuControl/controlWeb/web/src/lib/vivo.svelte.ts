@@ -1,6 +1,10 @@
-import { api, ErrorApi, type Estado } from './api';
+import { api, ErrorApi, type Conectado, type Estado } from './api';
 
-interface Situacion { estado: Estado; desde: number }
+/**
+ * «gente» y «aviso» (motivo de que no se sepa quién hay) solo le llegan a un profesor.
+ * «fallido»: encendidos seguidos sin respuesta y cuándo fue el último (ms).
+ */
+interface Situacion { estado: Estado; desde: number; fallido?: { cuando: number; veces: number }; gente?: Conectado[]; aviso?: string }
 
 /** Estado de los equipos, al día por una conexión abierta con el servidor (SSE). */
 class Vivo {
@@ -60,6 +64,7 @@ class Vivo {
 export const vivo = new Vivo();
 
 export const sePuedeEncender = (e: Estado | undefined) => e === 'apagado' || e === 'fallo';
+export const sePuedeApagar = (e: Estado | undefined) => e === 'encendido' || e === 'listo';
 export const minutos = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 export const TEXTO: Record<Estado, string> = {
@@ -67,5 +72,14 @@ export const TEXTO: Record<Estado, string> = {
   arrancando: 'Arrancando',
   encendido: 'Encendido',
   listo: 'Listo',
+  apagando: 'Apagando',
+  reiniciando: 'Reiniciando',
   fallo: 'No arranca',
+};
+
+export const COMO: Record<string, string> = {
+  local: 'en el propio equipo',
+  RDP: 'por escritorio remoto',
+  SSH: 'por SSH',
+  abierta: 'con la sesión abierta, sin usarla ahora',
 };

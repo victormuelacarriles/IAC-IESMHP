@@ -18,6 +18,7 @@
 
   const modulos = $derived(perfil ? modulosDe(perfil) : []);
   const Modulo = $derived(modulos[elegido]?.vista);
+  const Cabecera = $derived(perfil?.profesor ? modulos[elegido]?.cabecera : undefined);
 
   function dentro(p: Perfil) {
     nota = '';
@@ -81,7 +82,8 @@
         {/each}
       </nav>
     {/if}
-    <div class="persona">
+    {#if Cabecera}<Cabecera {perfil} />{/if}
+    <div class={['persona', { junto: Cabecera }]}>
       <span>{perfil.nombre}</span>
       <button class="boton suave chico" onclick={sale}>Salir</button>
     </div>
@@ -131,8 +133,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem 1.5rem;
-    padding: 0.75rem clamp(1rem, 4vw, 2.5rem);
+    gap: 0.6rem 1.25rem;
+    padding: 0.6rem clamp(1rem, 3vw, 2.5rem);
     background: var(--panel);
     border-bottom: 1px solid var(--linea);
   }
@@ -141,16 +143,25 @@
   nav button { min-height: 40px; padding: 0 0.75rem; border: 0; border-radius: 8px; background: none; font-weight: 600; }
   nav button[aria-current] { background: var(--fondo); }
   .persona { display: flex; align-items: center; gap: 0.75rem; margin-left: auto; min-width: 0; }
+  /* Con los equipos del profesor al lado, van juntos a la derecha. */
+  .persona.junto { margin-left: 0; padding-left: 1.25rem; border-left: 1px solid var(--linea); }
   .persona span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  main { max-width: 1280px; margin: 0 auto; padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 4vw, 2.5rem) 7rem; }
+  main { max-width: 1280px; margin: 0 auto; padding: 1rem clamp(1rem, 3vw, 2.5rem) 7rem; }
   .aviso { display: grid; justify-items: start; gap: 1rem; max-width: 34rem; padding-top: 15vh; }
   .corte { padding: 0.6rem 1rem; background: var(--rojo); color: var(--panel); text-align: center; animation: asoma 0.3s 1.5s backwards; }
   @keyframes asoma { from { opacity: 0; } }
   .avisos { position: fixed; right: 1rem; bottom: 1rem; left: 1rem; z-index: 20; display: grid; justify-items: end; gap: 0.5rem; pointer-events: none; }
   .avisos p { max-width: 26rem; padding: 0.7rem 1rem; border-radius: 8px; background: var(--tinta); color: var(--fondo); box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }
   .avisos p.malo { background: #a81814; color: #fff; }
-  @media (max-width: 30rem) {
-    header img { height: 30px; }
-    .persona { margin-left: 0; width: 100%; justify-content: space-between; }
+  @media (max-width: 72rem) {
+    header { column-gap: 0.9rem; }
+    header img { height: 32px; }
+    .persona.junto { padding-left: 0.9rem; }
+    .persona span { max-width: 7rem; font-size: 0.85rem; line-height: 1.2; text-align: right; white-space: normal; }
+  }
+  @media (max-width: 48rem) {
+    .persona { flex: 1; justify-content: flex-end; }
+    .persona.junto { padding-left: 0; border: 0; }
+    .persona span { max-width: none; }
   }
 </style>

@@ -16,6 +16,10 @@
   --encendido: #2b6a8c;
   --listo: #447a1c;
   --fallo: #ff8f86;
+  /* Partes de un gráfico, en este orden. Validados para daltonismo en los dos temas. */
+  --serie-1: #1d6fb8;
+  --serie-2: #1baf7a;
+  --serie-3: #c98500;
   --radio: 10px;
   --suave: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -31,6 +35,8 @@
     --rojo: #ff8f86;
     --foco: #7cc0ff;
     --pantalla: #0b0f11;
+    --serie-1: #3987e5;
+    --serie-2: #199e70;
   }
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -66,9 +72,17 @@ button { cursor: pointer; }
 .boton:hover:not(:disabled) { filter: brightness(1.12); }
 .boton:active:not(:disabled) { transform: scale(0.97); }
 .boton:disabled { background: transparent; border-color: var(--linea); color: var(--tenue); cursor: default; }
+.boton.peligro:not(:disabled) { background: #a81814; }
 .boton.suave { background: transparent; border-color: var(--linea); color: var(--tinta); }
 .boton.suave:hover:not(:disabled) { border-color: var(--tenue); filter: none; }
 .boton.chico { min-height: 36px; padding: 0.25rem 0.75rem; font-size: 0.9rem; }
+/* Ventanas de confirmación. */
+dialog { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.5rem; border: 1px solid var(--linea); border-radius: 14px; background: var(--panel); color: var(--tinta); box-shadow: 0 20px 60px rgb(0 0 0 / 0.35); animation: sube 0.22s var(--suave); }
+dialog::backdrop { background: rgb(0 0 0 / 0.5); animation: sube 0.22s; }
+@keyframes sube { from { opacity: 0; translate: 0 12px; } }
+dialog h2 { margin-bottom: 0.75rem; font-size: 1.35rem; }
+dialog p + p, dialog ul + p { margin-top: 0.75rem; }
+dialog .botones { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; }
 .solo-lector {
   position: absolute;
   width: 1px;

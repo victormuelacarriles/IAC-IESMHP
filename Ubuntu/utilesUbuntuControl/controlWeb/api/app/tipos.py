@@ -1,13 +1,21 @@
 """Datos comunes a la simulación y, más adelante, a los equipos reales."""
 from dataclasses import dataclass, field
 
+PARTICULAS = {"de", "del", "la", "las", "los", "y"}
+
 
 @dataclass(frozen=True)
 class Persona:
     usuario: str
-    nombre: str
+    nombre: str                    # completo: no sale del servidor
     tipo: str                      # "A" alumno, "P" profesor
     equipos: tuple[str, ...]
+
+    @property
+    def corto(self) -> str:
+        """Lo único que se enseña: el nombre y las iniciales de los apellidos. «Ana Ozores Ruiz» -> «Ana OR»."""
+        nombre, *apellidos = self.nombre.split() or [""]
+        return f"{nombre} {''.join(a[0].upper() for a in apellidos if a.lower() not in PARTICULAS)}".strip()
 
 
 @dataclass(frozen=True)

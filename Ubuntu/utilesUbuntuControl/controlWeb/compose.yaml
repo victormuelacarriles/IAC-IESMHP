@@ -11,12 +11,15 @@ services:
     env_file: controlweb.env
     environment:
       TZ: Europe/Madrid # hora del registro
+      CW_ESTADO: /estado
     user: "10001:10001"
     read_only: true
     tmpfs: [/tmp]
     volumes:
       # La carpeta y no los ficheros: «git pull» los sustituye y dentro se seguirían viendo los viejos.
       - /opt/IAC-IESMHP:/datos:ro
+      - agente:/run/agente:ro
+      - estado:/estado # último encendido fallido de cada equipo
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
@@ -25,6 +28,33 @@ services:
       interval: 30s
       timeout: 5s
       start_period: 15s
+
+  # Entra como root en los equipos para ver su estado, apagarlos y reiniciarlos. Es el único que ve la clave; «api» solo le
+  # habla por el socket del volumen «agente».
+  agente:
+    build:
+      context: api
+      network: host
+    command: ["python", "-m", "app.agente"]
+    network_mode: host
+    env_file: controlweb.env
+    environment:
+      TZ: Europe/Madrid
+    user: "0:10001" # root sin permisos especiales: solo para leer la clave. El grupo es el de «api»
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - /opt/IAC-IESMHP:/datos:ro
+      - agente:/run/agente
+      - type: bind
+        source: /root/.ssh/id_ed25519 # la misma que usan el Monitor y el apagado por cron
+        target: /clave
+        read_only: true
+        bind: { create_host_path: false }
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
 
   web:
     build:
@@ -42,4 +72,6 @@ services:
     tmpfs: [/config]
 
 volumes:
+  agente:
   certificados:
+  estado:

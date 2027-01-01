@@ -22,6 +22,7 @@ else:
     sys.exit(f"CW_USUARIOS={_usuarios!r}: tiene que ser «reales» o «simulados».")
 if _reales and _usuarios != "reales":
     sys.exit("CW_EQUIPOS_REALES necesita CW_USUARIOS=reales: nadie debe encender equipos con una cuenta inventada.")
+from .gente import Gente  # noqa: E402
 from .maquinas import Maquinas  # noqa: E402
 
 
@@ -36,6 +37,7 @@ directorio = Directorio()
 _avisa(directorio.recarga())
 maquinas = Maquinas(directorio.equipos, _reales)
 registro.info("EQUIPOS reales: %s", " ".join(maquinas.reales) or "ninguno")
+gente = Gente(maquinas, directorio)
 sesiones = Sesiones()
 intentos = Intentos()
 # Mientras está en pruebas, solo entran estos usuarios. Vacío = todos los de la lista.
@@ -86,3 +88,9 @@ def equipos_de(persona: Persona) -> list[str]:
     """Equipos que puede ver y encender. Todo permiso pasa por aquí."""
     aulas = aulas_de(persona)
     return [e.id for e in directorio.equipos.values() if e.id in persona.equipos or e.aula in aulas]
+
+
+def equipos_a_cargo(persona: Persona) -> list[str]:
+    """Equipos que puede apagar y de los que puede saber quién hay: los de sus aulas, si es profesor."""
+    aulas = aulas_de(persona)
+    return [e.id for e in directorio.equipos.values() if e.aula in aulas]

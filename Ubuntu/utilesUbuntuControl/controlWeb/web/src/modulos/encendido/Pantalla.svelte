@@ -7,7 +7,7 @@
   let { equipo, rotulo, medida = 'mosaico' }: {
     equipo: Ficha;
     rotulo: string;
-    medida?: 'mosaico' | 'media' | 'grande';
+    medida?: 'mosaico' | 'grande';
   } = $props();
 
   const estado = $derived(vivo.de(equipo.id) ?? 'apagado');
@@ -16,6 +16,8 @@
   // La luz sube deprisa al principio y nunca llega arriba del todo hasta que el equipo responde.
   const altura = $derived(
     estado === 'arrancando' ? 0.08 + 0.8 * (1 - Math.exp((-1.6 * segundos) / equipo.tiempos.arranque))
+    : estado === 'apagando' ? 0.12 + 0.88 * Math.exp(-segundos / 7)
+    : estado === 'reiniciando' ? 0.5
     : encendido ? 1 : 0,
   );
 </script>
@@ -25,7 +27,7 @@
   <span class="rotulo">{rotulo}</span>
   {#if encendido}<span class="ip" in:fade={{ duration: rapidez(400) }}>{equipo.ip}</span>{/if}
   <span class="estado">
-    {TEXTO[estado]}{#if estado === 'arrancando'}<span class="tiempo" aria-hidden="true">{minutos(segundos)}</span>{/if}
+    {TEXTO[estado]}{#if estado === 'arrancando' || estado === 'reiniciando'}<span class="tiempo" aria-hidden="true">{minutos(segundos)}</span>{/if}
   </span>
 </div>
 
@@ -61,11 +63,11 @@
     opacity: 0;
     transition: opacity 0.5s;
   }
-  .arrancando .luz::before { animation: respira 1.8s ease-in-out infinite; }
+  .arrancando .luz::before, .reiniciando .luz::before { animation: respira 1.8s ease-in-out infinite; }
   @keyframes respira { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
   .apagado { color: var(--apagado); }
   .apagado .luz, .fallo .luz { background: var(--pantalla); }
-  .encendido .luz { background: var(--encendido); }
+  .encendido .luz, .apagando .luz, .reiniciando .luz { background: var(--encendido); }
   .listo .luz { background: var(--listo); }
   .listo::after {
     content: '';
@@ -82,13 +84,9 @@
   .ip { margin-top: auto; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.35; }
   .estado { display: flex; justify-content: space-between; gap: 0.5em; font-size: 0.9em; font-weight: 600; line-height: 1.2; }
   .tiempo { font-variant-numeric: tabular-nums; }
-  .media { font-size: 1rem; }
-  .media .rotulo { font-size: 1.6em; }
-  @media (max-width: 30rem) {
-    .media { font-size: 0.8rem; }
-  }
-  .grande { aspect-ratio: 16 / 9; padding: clamp(1rem, 4vw, 2rem); border-radius: 16px; }
-  .grande .rotulo { font-size: clamp(2.5rem, 11vw, 5rem); }
-  .grande .ip { font-size: clamp(1.25rem, 4.5vw, 2rem); }
-  .grande .estado { font-size: clamp(1.1rem, 3.5vw, 1.5rem); }
+  /* cqw: la letra, según lo ancha que salga la tarjeta. */
+  .grande { container-type: inline-size; aspect-ratio: 16 / 9; padding: clamp(1rem, 4vw, 2rem); border-radius: 16px; }
+  .grande .rotulo { font-size: 13.8cqw; }
+  .grande .ip { font-size: clamp(1.1rem, 6cqw, 2rem); }
+  .grande .estado { font-size: clamp(1rem, 4.5cqw, 1.5rem); }
 </style>
