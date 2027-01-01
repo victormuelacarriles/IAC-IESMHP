@@ -6,7 +6,7 @@ os.environ |= {"CW_USUARIOS": "simulados", "CW_EQUIPOS_REALES": "", "CW_SOLO_USU
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import comun, main  # noqa: E402
-from app.sesiones import FALLOS_USUARIO, Intentos  # noqa: E402
+from app.sesiones import FALLOS_IP, FALLOS_USUARIO, Intentos  # noqa: E402
 
 
 class Api(unittest.TestCase):
@@ -73,7 +73,7 @@ class Api(unittest.TestCase):
 
     def test_intentos_por_ip(self):
         i = Intentos()
-        for n in range(30):
+        for n in range(FALLOS_IP):
             self.assertEqual(i.apunta(f"u{n}", "1"), 0)
         self.assertGreater(i.apunta("otro", "1"), 0)
         self.assertEqual(i.apunta("otro", "2"), 0)

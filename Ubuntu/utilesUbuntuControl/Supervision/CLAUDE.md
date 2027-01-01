@@ -42,6 +42,19 @@ Reutiliza, sin copiarlos, `1f-RecogeCapturas.py` (clase `Recolector`), `1f-Visor
   sesión SSH como suya y, si hay varios alumnos en el equipo, solo se captura a uno.
 - `NO ACCEDE`: la pantalla muestra la orden que el alumno pega para poner las claves.
 
+## Capturas repetidas
+
+La pantalla se mira cada 5 s, pero solo se guarda si cambia (`1e-ConvierteWebp.py`; igual en el Live):
+al momento si el cambio es de verdad, **una por minuto** si es diminuto (reloj, cursor: menos de unos
+300 píxeles en 1920x1080) y ninguna si no cambia nada. Lo que se escribe poco a poco se acumula.
+
+- Los ratos sin cambios se apuntan en `sin_cambios.txt`, junto a las capturas. Sirven de señal de vida:
+  sin ellos el alumno saldría parado a los 40 s.
+- Visor: «Sin cambios desde 13:20» en la tarjeta a partir de 1 min. En la línea de tiempo, franja alta = la
+  pantalla cambia; línea fina = sin cambios; vacío = no hay capturas.
+- Tras una pausa (bloqueo, otra sesión, 45 s sin mirar) siempre se guarda una.
+- ⚠ El profesor tiene que tener el repo al día: con el visor antiguo, quien no haga nada sale parado.
+
 Sin el rol Ansible [`supervision`](../../ansible/roles/supervision/CLAUDE.md), o hasta que el
 alumno cierre sesión y vuelva a entrar una vez tras aplicarlo, captura con destello, cada 30 s.
 Por RDP hay que **cerrar la sesión**: desconectar no basta, porque sigue abierta.
@@ -65,7 +78,7 @@ marcados en la lista, o al que esté en grande. Cada tarjeta dice Enviado, Leíd
 ## Dónde quedan las capturas
 
 - **Profesor**: `Escritorio/Capturas/<aaaammdd-hhmm>-<AULA>[-<MÓDULO>]/`, con `index.html`. Se
-  quedan hasta que las borre: calcula unos 2 GB por hora con 30 alumnos. Con menos de 500 MB
+  quedan hasta que las borre: calcula como mucho unos 2 GB por hora con 30 alumnos (menos cuanto menos cambien las pantallas). Con menos de 500 MB
   libres deja de traer (no borra nada).
 - **Alumno**: `/var/lib/iac-capturas` (solo root). Al cerrar se borra lo ya traído, salvo que
   haya otro profesor supervisando. Lo que no se recoja caduca a los 7 días.

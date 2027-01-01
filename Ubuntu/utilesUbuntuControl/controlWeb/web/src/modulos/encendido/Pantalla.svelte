@@ -1,26 +1,29 @@
 <script lang="ts">
-  import type { Tiempos } from '../../lib/api';
+  import type { Ficha } from '../../lib/api';
+  import { fade } from 'svelte/transition';
+  import { rapidez } from '../../lib/movimiento';
   import { minutos, TEXTO, vivo } from '../../lib/vivo.svelte';
 
-  let { id, tiempos, rotulo, medida = 'mosaico' }: {
-    id: string;
-    tiempos: Tiempos;
+  let { equipo, rotulo, medida = 'mosaico' }: {
+    equipo: Ficha;
     rotulo: string;
     medida?: 'mosaico' | 'media' | 'grande';
   } = $props();
 
-  const estado = $derived(vivo.de(id) ?? 'apagado');
-  const segundos = $derived(vivo.segundos(id));
+  const estado = $derived(vivo.de(equipo.id) ?? 'apagado');
+  const encendido = $derived(estado === 'encendido' || estado === 'listo');
+  const segundos = $derived(vivo.segundos(equipo.id));
   // La luz sube deprisa al principio y nunca llega arriba del todo hasta que el equipo responde.
   const altura = $derived(
-    estado === 'arrancando' ? 0.08 + 0.8 * (1 - Math.exp((-1.6 * segundos) / tiempos.arranque))
-    : estado === 'encendido' || estado === 'listo' ? 1 : 0,
+    estado === 'arrancando' ? 0.08 + 0.8 * (1 - Math.exp((-1.6 * segundos) / equipo.tiempos.arranque))
+    : encendido ? 1 : 0,
   );
 </script>
 
 <div class="pantalla {estado} {medida}" style:--altura={altura}>
   <span class="luz"></span>
   <span class="rotulo">{rotulo}</span>
+  {#if encendido}<span class="ip" in:fade={{ duration: rapidez(400) }}>{equipo.ip}</span>{/if}
   <span class="estado">
     {TEXTO[estado]}{#if estado === 'arrancando'}<span class="tiempo" aria-hidden="true">{minutos(segundos)}</span>{/if}
   </span>
@@ -76,6 +79,7 @@
   .fallo { color: var(--fallo); box-shadow: inset 0 0 0 2px var(--fallo); }
 
   .rotulo { font-size: 2em; font-weight: 750; font-stretch: 118%; line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
+  .ip { margin-top: auto; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.35; }
   .estado { display: flex; justify-content: space-between; gap: 0.5em; font-size: 0.9em; font-weight: 600; line-height: 1.2; }
   .tiempo { font-variant-numeric: tabular-nums; }
   .media { font-size: 1rem; }
@@ -85,5 +89,6 @@
   }
   .grande { aspect-ratio: 16 / 9; padding: clamp(1rem, 4vw, 2rem); border-radius: 16px; }
   .grande .rotulo { font-size: clamp(2.5rem, 11vw, 5rem); }
+  .grande .ip { font-size: clamp(1.25rem, 4.5vw, 2rem); }
   .grande .estado { font-size: clamp(1.1rem, 3.5vw, 1.5rem); }
 </style>

@@ -20,7 +20,7 @@ RDP_LUEGO = 60
 
 
 class Reales:
-    tiempos = Tiempos(arranque=60, limite=300)
+    tiempos = Tiempos(arranque=40, limite=300)   # IABD-05 tardó 35 s (2027-01-01)
 
     def __init__(self, tablero: Tablero):
         self.tablero = tablero

@@ -26,7 +26,7 @@
 </script>
 
 <article class={{ compacto }}>
-  <Pantalla id={equipo.id} {tiempos} rotulo={equipo.id} medida={compacto ? 'media' : 'grande'} />
+  <Pantalla {equipo} rotulo={equipo.id} medida={compacto ? 'media' : 'grande'} />
   <div class="texto">
     {#if compacto}<h2>Tu equipo en {equipo.id.split('-')[0]}</h2>{:else}<h1>Tu equipo es {equipo.id}</h1>{/if}
     <div aria-live="polite">

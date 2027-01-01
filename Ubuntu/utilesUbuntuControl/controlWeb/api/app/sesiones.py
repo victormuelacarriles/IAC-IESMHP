@@ -11,7 +11,7 @@ GALLETA = "__Host-controlweb"
 DURACION = 4 * 3600                # s desde que se entra
 VENTANA = 15 * 60                  # s en los que cuentan los fallos
 FALLOS_USUARIO = 4
-FALLOS_IP = 30
+FALLOS_IP = 150                    # alto: muchos llegan con la IP del router (10.0.32.254)
 
 
 class Sesiones:

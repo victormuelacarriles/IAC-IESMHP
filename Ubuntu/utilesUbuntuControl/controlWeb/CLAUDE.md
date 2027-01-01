@@ -2,8 +2,8 @@
 
 Web para encender los equipos del aula, en la VM controlubuntu. Sustituirá a `ssh alumno@<VM>`
 ([`homeAlumno/`](../homeAlumno/CLAUDE.md)). **Estado (2027-01-01)**: se entra con el usuario
-real del dominio (Kerberos), y solo se enciende de verdad lo que diga
-`CW_EQUIPOS_REALES` (**IABD-05**); los demás equipos son simulados. De momento solo entra quien
+real del dominio (Kerberos), y enciende de verdad los **40 equipos** de
+SMRD e IABD (`CW_EQUIPOS_REALES=todos`; con una lista, los demás se simulan). De momento solo entra quien
 esté en `CW_SOLO_USUARIOS`. Decisiones, motivos y fases siguientes: [`PLAN.md`](PLAN.md).
 
 - **Dirección**: `https://10.0.32.252` y `https://10.0.72.252` (la misma web; cada uno usa la IP que
@@ -46,6 +46,7 @@ sesiones abiertas. Ajustes en `controlweb.env`, comentados allí.
 - Un profesor maneja las aulas donde tiene equipo en `DATOS_USUARIOS`.
 - Al AD solo se le pregunta por usuarios de la lista. 4 fallos en 15 min cortan los intentos de ese usuario **en la
   web**, para no llegar al bloqueo del dominio. Una caída del AD no cuenta como fallo.
+- Hay también un límite por IP, alto a propósito: muchos llegan con la del router (`10.0.32.254`).
 - Si Kerberos falla, no se entra: no hay paso a LDAP sin cifrar. El motivo exacto queda en el registro.
 - En `krb5.conf` (lo crea `real.py`) no poner `primary_kdc`: cada fallo contaría doble en el AD.
 

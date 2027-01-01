@@ -80,8 +80,9 @@ uno los de su perfil. `encendido` es el primero; `apagado` y `red` serán los si
 
 ### Fase 1 — Encender
 1. ✔ Web en simulación, publicada en la VM (`10.0.32.252`), donde se depura por decisión del propietario.
-2. ✔ Usuarios reales: Kerberos, `macs.csv` y `DATOS_USUARIOS`. Solo entra el propietario (`CW_SOLO_USUARIOS`).
-   Equipos reales: hecho, con IABD-05 solo (`CW_EQUIPOS_REALES`). Falta probarlo y pasar a `todos`.
+2. ✔ Usuarios reales: Kerberos, `macs.csv` y `DATOS_USUARIOS`. Probado con el AD real.
+   ✔ Equipos reales: los 40. IABD-05 tardó 35 s en estar listo.
+   **Falta abrirla a los demás**: hoy solo entra el propietario (`CW_SOLO_USUARIOS`).
 3. `ConfiguraWeb.sh`: Docker, ajustes y arranque desde `/opt/IAC-IESMHP`.
 4. Convivencia con el SSH unas semanas; después, retirar el usuario `alumno`.
 

@@ -80,7 +80,7 @@
           <label class={{ libre: libres.has(e.id), marcado: elegidos.includes(e.id) }}>
             <input type="checkbox" class="solo-lector" checked={marcados.has(e.id)} disabled={!libres.has(e.id)} onchange={() => marca(e.id)} />
             <span class="solo-lector">Elegir {e.id}:</span>
-            <Pantalla id={e.id} tiempos={e.tiempos} rotulo={e.id.split('-')[1] ?? e.id} />
+            <Pantalla equipo={e} rotulo={e.id.split('-')[1] ?? e.id} />
             <span class="tic" aria-hidden="true"></span>
           </label>
           <div class="quien">

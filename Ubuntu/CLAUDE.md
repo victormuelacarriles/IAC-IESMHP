@@ -257,6 +257,8 @@ ls /var/log/IAC-IESMHP/Ubuntu/
   (v1.7) hace una captura **local** cada `CAPTURAS_LOCAL_INTERVALO` s (5) en
   `DIR_CAPTURAS_LOCAL` (`/var/lib/iac-capturas`, en memoria), donde se conservan todas
   hasta apagar; la subida al NAS va en otro proceso, así que un NAS caído no las frena.
+  **No guarda repetidas** (v1.9): si la pantalla no cambia lo apunta en `sin_cambios.txt` (también en el
+  NAS), y si solo cambia algo diminuto, como el reloj, guarda una por minuto. Ver `Supervision/CLAUDE.md`.
   Cada captura local lleva su miniatura en `mini/` (v1.8, `1e-ConvierteWebp.py`), para
   el visor del profesor; al NAS no se suben. Lo lanza 0b/1 **tras clonar GitHub y antes de 1c**
   (lo primero del trabajo de fondo), con `setsid`. (1) asegura `cifs-utils`
